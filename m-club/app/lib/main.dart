@@ -1211,22 +1211,31 @@ class _PartnerPageState extends State<PartnerPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Условия · скидка ${partner.percent}%',
+                      'Условия скидки',
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
                     const SizedBox(height: 8),
+                    Text('Без подписки −${partner.basePercent ?? 1}%'),
+                    if ((partner.basePercent == null
+                            ? partner.percent
+                            : partner.clubPercent)
+                        case final int club)
+                      Text('С M Club −$club%'),
+                    const SizedBox(height: 6),
                     Text(partner.terms),
-                    Text(
-                      partner.minimum == 0
-                          ? 'Без минимальной суммы'
-                          : 'Чек от ${tenge(partner.minimum)}',
-                    ),
-                    if (partner.maximumDiscount case final limit?)
-                      Text('Максимальная скидка: ${tenge(limit)}'),
-                    if (partner.startsAt case final starts?)
-                      Text('Действует с ${day(starts)}'),
-                    if (partner.endsAt case final ends?)
-                      Text('Действует до ${day(ends)}'),
+                    if (partner.basePercent == null) ...[
+                      Text(
+                        partner.minimum == 0
+                            ? 'Без минимальной суммы'
+                            : 'Чек от ${tenge(partner.minimum)}',
+                      ),
+                      if (partner.maximumDiscount case final limit?)
+                        Text('Максимальная скидка: ${tenge(limit)}'),
+                      if (partner.startsAt case final starts?)
+                        Text('Действует с ${day(starts)}'),
+                      if (partner.endsAt case final ends?)
+                        Text('Действует до ${day(ends)}'),
+                    ],
                     Text(partner.restrictions),
                   ],
                 ),

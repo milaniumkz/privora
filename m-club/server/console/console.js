@@ -17,7 +17,7 @@ async function api(path, method = 'GET', body) {
     body: body && JSON.stringify(body),
   });
   const data = response.status === 204 ? null : await response.json();
-  if (!response.ok) throw new Error(data.error);
+  if (!response.ok) throw Object.assign(new Error(data.error),{data});
   return data;
 }
 
@@ -31,6 +31,13 @@ const scoped = (title, method, path = '', fields = []) => ({ title, method, path
 const action = (title, method, path, ...fields) => ({ title, method, path: typeof path === 'function' ? path : () => path, fields });
 
 const adminActions = [
+  action('Базовая скидка без подписки','GET','/admin/discount-policy'),
+  action('Изменить базовую скидку без подписки','PUT','/admin/discount-policy',
+    field('basePercent','Базовая скидка, %','number'),reason),
+  action('История изменений базовой скидки','GET','/admin/discount-policy/history'),
+  action('Скидки филиалов и предупреждения','GET','/admin/branch-discounts'),
+  action('Подарить месяц M Club','PUT',d => '/admin/membership-gifts/' + url(d.id),id,
+    field('reference','Уникальный номер подарка'),reason),
   action('Отзывы магазина','GET','/admin/shop/reviews'),
   action('Скрыть или показать отзыв','PATCH',d => '/admin/shop/reviews/' + url(d.id),id,
     field('hidden','Скрыть','boolean',['true','false'])),
@@ -92,6 +99,10 @@ function managementActions(role, commercial) {
     field('totalLimit','Лимит для всех клиентов','number',undefined,true),
     field('clientLimit','Лимит на клиента','number',undefined,true));
   return [
+    scoped('Скидки филиала','GET','/discount'),
+    {...scoped('Скидка по подписке','PUT','/discount',[
+      field('clubPercent','Скидка M Club, % (пусто — без клубной скидки)','number',undefined,true),
+    ]), transform:values => ({clubPercent:values.clubPercent ?? null})},
     scoped('Товары и услуги филиала','GET','/shop/items'),
     scoped('Добавить товар или услугу','POST','/shop/items',[
       field('title','Название'),field('description','Описание'),
@@ -125,9 +136,9 @@ const cashierActions = (commercial) => {
   scoped('Опубликованные офферы','GET','/offers'),
   scoped('Чеки','GET','/' + endpoint),
   scoped(commercial ? 'Создать QR' : 'Создать тестовый чек','POST','/' + endpoint,[
-    field('offerId','Идентификатор оффера'),field('receipt','Номер чека'),field('amount','Сумма, ₸','number'),
+    field('offerId',commercial ? 'Оффер (необязательно)' : 'Идентификатор оффера','text',undefined,commercial),field('receipt','Номер чека'),field('amount','Сумма, ₸','number'),
   ]),
-  action('Подтвердить чек','POST',d => '/partner/' + endpoint + '/' + url(d.id) + '/confirm',id),
+  ...commercial ? [] : [action('Подтвердить чек','POST',d => '/partner/' + endpoint + '/' + url(d.id) + '/confirm',id)],
   action('Отменить чек','POST',d => '/partner/' + endpoint + '/' + url(d.id) + '/cancel',id),
 ];
 };
@@ -173,6 +184,8 @@ function showResult(title, data) {
         link.rel = 'noopener noreferrer';
         link.textContent = 'Открыть Kaspi';
         cell.append(link);
+      } else if (column === 'warning') {
+        cell.textContent = row[column] ? 'Клубная скидка не выше базовой' : '—';
       } else {
         cell.textContent = row[column] == null ? '—'
           : typeof row[column] === 'object' ? JSON.stringify(row[column]) : row[column];
@@ -232,7 +245,7 @@ function createForm(definition) {
         if (['number','decimal','coordinate'].includes(spec.type)) values[spec.name] = Number(values[spec.name]);
         if (spec.type === 'boolean') values[spec.name] = values[spec.name] === 'true';
       }
-      const body = definition.method === 'GET' ? undefined : values;
+      const body = definition.method === 'GET' ? undefined : definition.transform ? definition.transform(values) : values;
       showResult(definition.title,await api(definition.path(values),definition.method,body));
       for (const input of form.querySelectorAll('input[type=password]')) input.value = '';
       showStatus('Готово.');
@@ -324,6 +337,73 @@ async function settingsForm() {
   return form;
 }
 
+function cashierQuoteForm() {
+  const definition = action('Подтвердить чек','GET','',id);
+  const form = createForm(definition);
+  const load = form.querySelector('button');
+  load.textContent = 'Проверить сумму';
+  const amounts = document.createElement('p');
+  amounts.setAttribute('aria-live','polite');
+  const confirm = document.createElement('button');
+  confirm.type = 'button';
+  confirm.textContent = 'Подтвердить сумму';
+  confirm.disabled = true;
+  form.append(amounts,confirm);
+  let quote;
+  const reset = () => {
+    quote = null;
+    confirm.disabled = true;
+    amounts.textContent = '';
+  };
+  const showQuote = row => {
+    quote = row.status === 'reserved' ? row : null;
+    confirm.disabled = !quote;
+    const money = value => new Intl.NumberFormat('ru-KZ').format(value) + ' ₸';
+    amounts.textContent = 'До скидки: ' + money(row.amount) + ' · Скидка: ' + money(row.discount) +
+      (row.percent == null ? '' : ' (' + row.percent + '%)') + ' · К оплате: ' + money(row.total) +
+      (row.status === 'confirmed' ? ' · Подтверждено' : '');
+  };
+  const endpoint = value => '/partner/qr-challenges/' + url(value);
+  form.elements.id.addEventListener('input',reset);
+  form.onsubmit = async event => {
+    event.preventDefault();
+    reset();
+    load.disabled = true;
+    const receipt = form.elements.id.value.trim();
+    try {
+      const row = await api(endpoint(receipt) + '/quote');
+      if (receipt === form.elements.id.value.trim()) showQuote(row);
+      showStatus('Проверьте расчёт.');
+    } catch (error) {
+      showStatus(error.message === 'receipt_not_reserved'
+        ? 'Нужно дождаться сканирования QR клиентом.' : 'Чек недоступен. ' + error.message,true);
+    } finally {
+      load.disabled = false;
+    }
+  };
+  confirm.onclick = async () => {
+    if (!quote) return;
+    const currentQuote = quote;
+    confirm.disabled = load.disabled = form.elements.id.disabled = true;
+    try {
+      const row = await api(endpoint(currentQuote.id) + '/confirm','POST',{quoteToken:currentQuote.quoteToken});
+      showQuote(row);
+      showStatus('Чек подтверждён.');
+    } catch (error) {
+      if (error.data?.quote) {
+        showQuote(error.data.quote);
+        showStatus('Скидка изменилась. Проверьте новую сумму и подтвердите её заново.',true);
+      } else {
+        reset();
+        showStatus('Чек не подтверждён. ' + error.message,true);
+      }
+    } finally {
+      load.disabled = form.elements.id.disabled = false;
+    }
+  };
+  return form;
+}
+
 async function openOffice(role) {
   const branches = await api('/partner/branches');
   branch.replaceChildren(...branches.map(row => new Option(row.name + ' · ' + row.id,row.id)));
@@ -331,6 +411,7 @@ async function openOffice(role) {
   const definitions = role === 'cashier' ? cashierActions(commercialQr)
     : [...(role === 'admin' ? adminActions.filter(action => demoRedemptions || action.title !== 'Выдать тестовое право') : []), ...managementActions(role, commercialQr)];
   const forms = definitions.map(createForm);
+  if (role === 'cashier' && commercialQr) forms.splice(3,0,cashierQuoteForm());
   if (role !== 'cashier') forms.push(adFileForm(true));
   if (role === 'admin') forms.unshift(await settingsForm(),adFileForm());
   actions.replaceChildren(...forms);

@@ -467,11 +467,14 @@ class _HistoryDialogState extends State<HistoryDialog> {
           children: [
             for (final row in rows)
               ListTile(
-                title: Text(tenge(row['discount'] as int)),
+                title: Text(
+                  row['percent'] is int
+                      ? 'Скидка ${row['percent']}% · ${tenge(row['discount'] as int)}'
+                      : 'Скидка ${tenge(row['discount'] as int)}',
+                ),
                 subtitle: Text(
-                  row['status'] == 'reversed'
-                      ? 'Скидка отменена'
-                      : 'Скидка подтверждена',
+                  '${row['status'] == 'reversed' ? 'Скидка отменена' : 'Скидка подтверждена'}\n'
+                  'До скидки: ${tenge(row['amount'] as int)} · Итого: ${tenge((row['total'] ?? (row['amount'] as int) - (row['discount'] as int)) as int)}',
                 ),
               ),
           ],
@@ -645,7 +648,11 @@ class _DemoReceiptFormState extends State<DemoReceiptForm> {
         ),
         if (receipt != null) ...[
           Text('Обычная цена: ${tenge(receipt['amount'] as int)}'),
-          Text('Скидка: ${tenge(receipt['discount'] as int)}'),
+          Text(
+            receipt['percent'] is int
+                ? 'Скидка ${receipt['percent']}%: ${tenge(receipt['discount'] as int)}'
+                : 'Скидка: ${tenge(receipt['discount'] as int)}',
+          ),
           Text('Итого: ${tenge(receipt['total'] as int)}'),
           if (receipt['status'] == 'issued')
             FilledButton(

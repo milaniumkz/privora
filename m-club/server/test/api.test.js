@@ -3,7 +3,7 @@ import { createHmac, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
-import { identifier, passwordHash } from '../src/auth.js';
+import { identifier, passwordHash, session } from '../src/auth.js';
 import { db, transaction } from '../src/db.js';
 import { app } from '../src/server.js';
 import jsQR from 'jsqr';
@@ -175,18 +175,20 @@ test('branch scopes, offer moderation, test checkout, reports and reversal', asy
     const png = PNG.sync.read(Buffer.from(real.qrImage.split(',')[1],'base64'));
     assert.equal(jsQR(new Uint8ClampedArray(png.data),png.width,png.height)?.data,'mclub:v1:' + real.code);
     await api('/redemptions/demo/preview',{method:'POST',token:client,body:{code:real.code},status:404});
-    await api('/redemptions/preview',{method:'POST',token:client,body:{code:real.code},status:403});
+    const baseDiscount = await api('/redemptions/preview',{method:'POST',token:client,body:{code:real.code}});
+    assert.equal(baseDiscount.discount,120);
     const member = (await api('/auth/register',{method:'POST',body:{email:email('member'),password},status:201})).token;
     const {id:memberId} = await api('/me',{token:member});
     await db.query("INSERT INTO entitlements (account_id,expires_at,commercial) VALUES ($1,now()+interval '1 day',true)",[memberId]);
     await api('/redemptions/reserve',{method:'POST',token:member,body:{code:real.code}});
-    const confirmed = await api(`/partner/qr-challenges/${real.id}/confirm`,{method:'POST',token:cashier});
+    const {quoteToken} = await api(`/partner/qr-challenges/${real.id}/quote`,{token:cashier});
+    const confirmed = await api(`/partner/qr-challenges/${real.id}/confirm`,{method:'POST',token:cashier,body:{quoteToken}});
     assert.equal(confirmed.status,'confirmed');
-    assert.equal(confirmed.discount,1500);
+    assert.equal(confirmed.discount,1800);
     const overCapacity = await api(`/partner/branches/${branchId}/qr-challenges`,{
       method:'POST',token:cashier,body:{offerId,receipt:unique + '-over',amount:12000},status:201});
-    const full = await api('/redemptions/reserve',{method:'POST',token:member,body:{code:overCapacity.code},status:409});
-    assert.equal(full.error,'offer_limit_reached');
+    const renewed = await api('/redemptions/reserve',{method:'POST',token:member,body:{code:overCapacity.code}});
+    assert.equal(renewed.percent,15);
   } finally {
     delete process.env.MCLUB_REAL_REDEMPTIONS;
   }
@@ -420,7 +422,9 @@ test('Kaspi cashier joins, a single link opens, and only a bound bank operation 
       const ticket = await api('/partner/branches/forma-center/qr-challenges',{method:'POST',token:operator,status:201,
         body:{offerId:'forma',receipt:'kaspi-' + unique,amount:1500}});
       await api('/redemptions/reserve',{method:'POST',token:member,body:{code:ticket.code}});
-      const receipt = await api('/partner/qr-challenges/' + ticket.id + '/confirm',{method:'POST',token:operator});
+      const quote = await api('/partner/qr-challenges/' + ticket.id + '/quote',{token:operator});
+      const receipt = await api('/partner/qr-challenges/' + ticket.id + '/confirm',
+        {method:'POST',token:operator,body:{quoteToken:quote.quoteToken}});
       assert.equal(receipt.discount,225);
       assert.equal((await api('/me/redemptions',{token:member}))[0].status,'confirmed');
     } finally {
@@ -458,7 +462,9 @@ test('Kaspi cashier joins, a single link opens, and only a bound bank operation 
       const attributed = await api('/partner/branches/forma-center/qr-challenges',{method:'POST',token:operator,status:201,
         body:{offerId:'forma',receipt:'ad-' + unique,amount:1000}});
       await api('/redemptions/reserve',{method:'POST',token:member,body:{code:attributed.code}});
-      await api('/partner/qr-challenges/' + attributed.id + '/confirm',{method:'POST',token:operator});
+      const quote = await api('/partner/qr-challenges/' + attributed.id + '/quote',{token:operator});
+      await api('/partner/qr-challenges/' + attributed.id + '/confirm',
+        {method:'POST',token:operator,body:{quoteToken:quote.quoteToken}});
     } finally {
       delete process.env.MCLUB_REAL_REDEMPTIONS;
     }
@@ -567,4 +573,84 @@ test('bookable services support free appointments and reject simultaneous overla
   assert.equal((await api('/shop/orders/'+winner.id,{token:buyer})).status,'confirmed');
   await api('/shop/orders/'+winner.id+'/status',{method:'PATCH',token:buyer,body:{status:'cancelled'}});
   assert.equal((await confirm(loser)).status,200);
+});
+
+test('QR uses base, paid and gifted discounts, refreshes stale quotes and preserves history', async () => {
+  const branch = 'forma-center';
+  for (const role of ['owner','cashier']) {
+    await api('/partner/branches/'+branch+'/staff',{method:'POST',token:admin,status:201,
+      body:{email:email('discount-'+role),password,role,reason:'Discount fixture'}});
+  }
+  const owner = await login('discount-owner');
+  const cashier = await login('discount-cashier');
+  const create = async suffix => {
+    const id = identifier();
+    await db.query("INSERT INTO accounts (id,email,password_hash,role) VALUES ($1,$2,$3,'client')",
+      [id,email(suffix),await passwordHash(password)]);
+    return {id,token:await session(db,id)};
+  };
+  const free = await create('discount-free');
+  const paid = await create('discount-paid');
+  const gifted = await create('discount-gifted');
+  await db.query("INSERT INTO entitlements (account_id,expires_at,commercial) VALUES ($1,now()+interval '1 day',true)",[paid.id]);
+  const giftPath = '/admin/membership-gifts/'+gifted.id;
+  const gift = {reference:'gift-'+unique,reason:'Verified gift'};
+  const firstGift = await api(giftPath,{method:'PUT',token:admin,body:gift});
+  assert.deepEqual(await api(giftPath,{method:'PUT',token:admin,body:gift}),firstGift);
+  assert.equal((await api('/admin/discount-policy',{token:admin})).basePercent,1);
+  const branchPath = '/partner/branches/'+branch+'/discount';
+  await api('/admin/discount-policy',{method:'PUT',token:owner,body:{basePercent:2,reason:'Forbidden'},status:403});
+  await api(branchPath,{method:'PUT',token:cashier,body:{clubPercent:15},status:403});
+  await api(branchPath,{method:'PUT',token:owner,body:{clubPercent:15}});
+  process.env.MCLUB_REAL_REDEMPTIONS='1';
+  const start = async account => {
+    const issued = await api('/partner/branches/'+branch+'/qr-challenges',{method:'POST',token:cashier,
+      body:{receipt:randomUUID(),amount:10000},status:201});
+    const preview = await api('/redemptions/preview',{method:'POST',token:account.token,body:{code:issued.code}});
+    await api('/redemptions/reserve',{method:'POST',token:account.token,body:{code:issued.code}});
+    const path = '/partner/qr-challenges/'+issued.id;
+    const quote = await api(path+'/quote',{token:cashier});
+    assert.equal(quote.total,preview.total);
+    return {path,quote};
+  };
+  const confirm = (entry,{quoteToken=entry.quote.quoteToken,status=200}={}) =>
+    api(entry.path+'/confirm',{method:'POST',token:cashier,body:{quoteToken},status});
+  try {
+    const original = await start(free);
+    assert.equal(original.quote.total,9900);
+    assert.deepEqual(await Promise.all([confirm(original),confirm(original)]),
+      Array(2).fill({...original.quote,status:'confirmed',quoteToken:undefined}).map(({quoteToken,...rest})=>rest));
+    for (const member of [paid,gifted]) {
+      const entry = await start(member);
+      assert.equal(entry.quote.total,8500);
+      assert.equal((await confirm(entry)).percent,15);
+    }
+    await db.query("UPDATE entitlements SET expires_at=now()-interval '1 second' WHERE account_id=$1",[gifted.id]);
+    const expired = await start(gifted);
+    assert.equal(expired.quote.total,9900);
+    const unconfirmed = await start(free);
+    await api('/admin/discount-policy',{method:'PUT',token:admin,body:{basePercent:2,reason:'Test policy change'}});
+    const stale = await confirm(unconfirmed,{status:409});
+    assert.equal(stale.error,'quote_changed');
+    assert.equal(stale.quote.total,9800);
+    assert.equal((await confirm(unconfirmed,{quoteToken:stale.quote.quoteToken})).total,9800);
+    const newReceipt = await start(free);
+    assert.equal(newReceipt.quote.total,9800);
+    assert.equal((await start(paid)).quote.total,8500);
+    const history = await api('/me/redemptions',{token:free.token});
+    assert(history.some(row=>row.id===original.quote.id && row.total===9900 && row.percent===1));
+    assert(history.some(row=>row.id===unconfirmed.quote.id && row.total===9800 && row.percent===2));
+    const [change] = await api('/admin/discount-policy/history',{token:admin});
+    assert.equal(change.oldPercent,1);
+    assert.equal(change.newPercent,2);
+    assert.equal(change.actorId,(await api('/me',{token:admin})).id);
+    assert.equal((await api(branchPath,{method:'PUT',token:owner,body:{clubPercent:1}})).warning,true);
+    assert.equal((await start(paid)).quote.total,9900);
+    assert.equal((await api('/admin/branch-discounts',{token:admin})).find(row=>row.id===branch).warning,true);
+    await api(branchPath,{method:'PUT',token:owner,body:{clubPercent:null}});
+    assert.equal((await start(paid)).quote.total,9800);
+    assert.equal((await api('/offers/forma')).clubPercent,null);
+  } finally {
+    delete process.env.MCLUB_REAL_REDEMPTIONS;
+  }
 });

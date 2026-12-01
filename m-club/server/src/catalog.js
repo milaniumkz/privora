@@ -7,9 +7,12 @@ import { catalogBounds } from './rules.js';
 export const catalog = Router();
 const categories = ['coffee','beauty','auto'];
 const visible = `FROM offers o JOIN offer_versions v ON v.offer_id=o.id
-  JOIN branches b ON b.id=o.branch_id JOIN organizations p ON p.id=b.organization_id
+  JOIN branches b ON b.id=o.branch_id JOIN organizations p ON p.id=b.organization_id CROSS JOIN discount_policy dp
   WHERE v.status='published' AND v.schedule_span @> now() AND b.active AND p.active`;
-const fields = `o.id,v.category,v.description,v.terms,v.restrictions,v.image,v.percent,v.minimum,v.maximum_discount AS "maximumDiscount",v.starts_at AS "startsAt",v.ends_at AS "endsAt",
+const fields = `o.id,v.category,v.description,v.terms,v.restrictions,v.image,
+  coalesce(CASE WHEN b.club_discount_override THEN b.club_discount_percent ELSE v.percent END,dp.base_percent) AS percent,
+  dp.base_percent AS "basePercent",
+  CASE WHEN b.club_discount_override THEN b.club_discount_percent ELSE v.percent END AS "clubPercent",v.minimum,v.maximum_discount AS "maximumDiscount",v.starts_at AS "startsAt",v.ends_at AS "endsAt",
   b.id AS "branchId",p.id AS "brandId",b.name,b.city_id AS "cityId",b.address,b.hours,b.phone,
   b.x::float,b.y::float,b.latitude,b.longitude`;
 

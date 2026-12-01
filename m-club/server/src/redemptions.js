@@ -7,6 +7,7 @@ import { auth, identifier, tokenHash } from './auth.js';
 import { db, transaction } from './db.js';
 import { integer, one, requireThat, text } from './http.js';
 import { audit, branchAccess } from './management.js';
+import { liveDiscount, quoteToken, simpleDiscount } from './discounts.js';
 import { checkCashierAction, nextReceiptStatus, priceReceipt } from './rules.js';
 
 export const redemptions = Router();
@@ -37,7 +38,16 @@ const requireCheckout = async (_req,_res,next) => {
   next();
 };
 const attempts = rateLimit({windowMs:60_000,limit:40,message:{error:'too_many_requests'}});
-const summary = row => ({id:row.id,status:row.status,amount:row.amount,discount:row.discount,total:row.amount-row.discount});
+const summary = row => ({id:row.id,status:row.status,amount:row.amount,discount:row.discount,total:row.amount-row.discount,
+  ...(row.commercial ? {percent:row.applied_percent,discountKind:row.discount_kind,
+    ...(row.status === 'reserved' ? {quoteToken:quoteToken(row)} : {})} : {})});
+
+async function currentQuote(c,row,clientId) {
+  if (!row.commercial || row.status === 'confirmed') return row;
+  const pricing = await liveDiscount(c,row.branch_id,row.checkout_offer_id,clientId);
+  return {...row,applied_percent:pricing.percent,discount_kind:pricing.kind,
+    discount:simpleDiscount(row.amount,pricing.percent),version_id:pricing.versionId};
+}
 const valid = row => row && row.expires_at.getTime() > Date.now();
 
 redemptions.put('/admin/demo-entitlements/:id', demo, auth('admin'), async (req,res) => {
@@ -63,28 +73,46 @@ redemptions.post(['/partner/branches/:branch/demo-challenges','/partner/branches
     const organization = await one(c,'SELECT active FROM organizations WHERE id=$1 FOR SHARE',[branch.organization_id]);
     const locked = await one(c,'SELECT active FROM branches WHERE id=$1 FOR SHARE',[branch.id]);
     requireThat(locked.active && organization.active,409,'branch_inactive');
-    const offer = await one(c,`SELECT v.id,v.percent,v.minimum,v.maximum_discount FROM offer_versions v
-      JOIN offers o ON o.id=v.offer_id JOIN organizations p ON p.id=$3
-      WHERE o.id=$1 AND o.branch_id=$2 AND v.status='published' AND v.schedule_span @> now() AND p.active FOR SHARE OF v`,
-      [text(offerId),branch.id,branch.organization_id]);
-    requireThat(offer,404,'offer_not_found');
+    const selected = req.commercial && (offerId == null || offerId === '') ? null : text(offerId);
+    let price;
+    let versionId;
+    let percent = null;
+    let kind = null;
+    if (req.commercial) {
+      if (selected) {
+        requireThat(await one(c,'SELECT id FROM offers WHERE id=$1 AND branch_id=$2',[selected,branch.id]),404,'offer_not_found');
+      }
+      const pricing = await liveDiscount(c,branch.id,selected);
+      const value = integer(amount,1,100_000_000);
+      price = {amount:value,discount:simpleDiscount(value,pricing.percent)};
+      versionId = pricing.versionId;
+      percent = pricing.percent;
+      kind = pricing.kind;
+    } else {
+      const offer = await one(c,`SELECT v.id,v.percent,v.minimum,v.maximum_discount FROM offer_versions v
+        JOIN offers o ON o.id=v.offer_id WHERE o.id=$1 AND o.branch_id=$2
+        AND v.status='published' AND v.schedule_span @> now() FOR SHARE OF v`,[selected,branch.id]);
+      requireThat(offer,404,'offer_not_found');
+      price = priceReceipt(amount,offer);
+      versionId = offer.id;
+    }
     const ref = text(receipt,100);
-    const {amount: value, discount} = priceReceipt(amount, offer);
+    const {amount:value,discount} = price;
     if (req.commercial) {
       await c.query('SELECT pg_advisory_xact_lock(1,hashtext($1))',[JSON.stringify([branch.id,ref])]);
       const existing = await one(c,`SELECT * FROM challenges WHERE branch_id=$1 AND receipt=$2
         AND commercial AND status IN ('issued','reserved') AND expires_at>clock_timestamp()`,[branch.id,ref]);
       if (existing) {
-        requireThat(existing.cashier_id === req.user.id && existing.version_id === offer.id
+        requireThat(existing.cashier_id === req.user.id && existing.checkout_offer_id === selected
           && existing.amount === value && existing.code_hash === tokenHash(commercialCode(existing.id)),409,'receipt_conflict');
         return existing;
       }
     }
     await c.query(`UPDATE challenges SET status='expired' WHERE branch_id=$1 AND receipt=$2
       AND status IN ('issued','reserved') AND expires_at<=clock_timestamp()`,[branch.id,ref]);
-    return one(c,`INSERT INTO challenges (id,code_hash,branch_id,version_id,cashier_id,receipt,amount,discount,commercial)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
-      [id,tokenHash(generatedCode),branch.id,offer.id,req.user.id,ref,value,discount,req.commercial]);
+    return one(c,`INSERT INTO challenges (id,code_hash,branch_id,version_id,cashier_id,receipt,amount,discount,commercial,checkout_offer_id,applied_percent,discount_kind)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
+      [id,tokenHash(generatedCode),branch.id,versionId,req.user.id,ref,value,discount,req.commercial,selected,percent,kind]);
   });
   const code = row.id === id ? generatedCode : commercialCode(row.id);
   const payload = { ...summary(row), code, expiresAt:row.expires_at };
@@ -100,13 +128,15 @@ async function clientChallenge(c, req) {
   if (row.status === 'confirmed' && row.client_id === req.user.id) return row;
   requireThat(valid(row),410,'challenge_expired');
   requireThat(['issued','reserved'].includes(row.status),409,'invalid_transition');
-  requireThat(await one(c,'SELECT account_id FROM entitlements WHERE account_id=$1 AND expires_at>now() AND commercial=$2',[req.user.id,req.commercial]),
-    403,'entitlement_required');
+  if (!req.commercial) {
+    requireThat(await one(c,'SELECT account_id FROM entitlements WHERE account_id=$1 AND expires_at>now() AND NOT commercial',[req.user.id]),
+      403,'entitlement_required');
+  }
   return row;
 }
 
 redemptions.post(['/redemptions/demo/preview','/redemptions/preview'], channel, auth('client'), attempts, async (req,res) => {
-  res.json(summary(await transaction(c => clientChallenge(c,req))));
+  res.json(summary(await transaction(async c => currentQuote(c,await clientChallenge(c,req),req.user.id))));
 });
 
 async function checkCapacity(connection, row, clientId) {
@@ -126,11 +156,12 @@ async function checkCapacity(connection, row, clientId) {
 
 redemptions.post(['/redemptions/demo/reserve','/redemptions/reserve'], channel, auth('client'), requireCheckout, attempts, async (req,res) => {
   const row = await transaction(async c => {
-    const challenge = await clientChallenge(c,req);
+    const challenge = await currentQuote(c,await clientChallenge(c,req),req.user.id);
     if (challenge.status !== 'issued') return challenge;
-    await checkCapacity(c, challenge, req.user.id);
-    return one(c,`UPDATE challenges SET status='reserved',client_id=$2,expires_at=now()+interval '120 seconds'
-      WHERE id=$1 RETURNING *`,[challenge.id,req.user.id]);
+    if (!challenge.commercial) await checkCapacity(c, challenge, req.user.id);
+    return one(c,`UPDATE challenges SET status='reserved',client_id=$2,expires_at=now()+interval '120 seconds',
+      discount=$3,applied_percent=$4,discount_kind=$5,version_id=$6 WHERE id=$1 RETURNING *`,
+      [challenge.id,req.user.id,challenge.discount,challenge.applied_percent,challenge.discount_kind,challenge.version_id]);
   });
   res.json(summary(row));
 });
@@ -140,6 +171,19 @@ redemptions.get(['/partner/branches/:branch/demo-challenges','/partner/branches/
   const {rows} = await db.query(`SELECT * FROM challenges WHERE branch_id=$1 AND cashier_id=$2 AND commercial=$3
     AND (confirmed_at>=now()-interval '24 hours' OR expires_at>now()) ORDER BY expires_at DESC LIMIT 100`,[branch.id,req.user.id,req.commercial]);
   res.json(rows.map(summary));
+});
+
+redemptions.get('/partner/qr-challenges/:id/quote',channel,auth('cashier'),async (req,res) => {
+  const row = await transaction(async c => {
+    const challenge = await one(c,`SELECT * FROM challenges WHERE id::text=$1 AND commercial AND cashier_id=$2 FOR UPDATE`,
+      [req.params.id,req.user.id]);
+    requireThat(challenge,404,'challenge_not_found');
+    await branchAccess(c,req.user,challenge.branch_id);
+    requireThat(challenge.status==='confirmed' || valid(challenge),410,'challenge_expired');
+    requireThat(['reserved','confirmed'].includes(challenge.status),409,'receipt_not_reserved');
+    return currentQuote(c,challenge,challenge.client_id);
+  });
+  res.json(summary(row));
 });
 
 redemptions.post(['/partner/demo-challenges/:id/:action','/partner/qr-challenges/:id/:action'], channel, auth('cashier','owner','admin'), async (req,res) => {
@@ -152,16 +196,24 @@ redemptions.post(['/partner/demo-challenges/:id/:action','/partner/qr-challenges
     await branchAccess(c,req.user,row.branch_id);
     const target = nextReceiptStatus(action, row.status, !valid(row));
     if (row.status === target) return row;
+    let calculation = row;
     if (action === 'confirm') {
-      await checkCapacity(c, row, row.client_id);
+      if (row.commercial) {
+        calculation = await currentQuote(c,row,row.client_id);
+        if (req.body?.quoteToken !== quoteToken(calculation)) return {changedQuote:summary(calculation)};
+      } else {
+        await checkCapacity(c, row, row.client_id);
+        requireThat(await one(c,'SELECT account_id FROM entitlements WHERE account_id=$1 AND expires_at>now() AND NOT commercial',[row.client_id]),
+          403,'entitlement_required');
+      }
       requireThat(valid(row),410,'challenge_expired');
-      requireThat(await one(c,'SELECT account_id FROM entitlements WHERE account_id=$1 AND expires_at>now() AND commercial=$2',[row.client_id,req.commercial]),
-        403,'entitlement_required');
     }
-    const updated = await one(c,`UPDATE challenges SET status=$2,
-      confirmed_at=CASE WHEN $2='confirmed' THEN now() ELSE confirmed_at END WHERE id=$1 RETURNING *`,[row.id,target]);
+    const updated = await one(c,`UPDATE challenges SET status=$2,discount=$3,applied_percent=$4,discount_kind=$5,version_id=$6,
+      confirmed_at=CASE WHEN $2='confirmed' THEN now() ELSE confirmed_at END WHERE id=$1 RETURNING *`,
+      [row.id,target,calculation.discount,calculation.applied_percent,calculation.discount_kind,calculation.version_id]);
     await audit(c,req.user,'redemption.' + target,row.id,action === 'reverse' ? text(req.body?.reason) : null);
     return updated;
   });
+  if (result.changedQuote) return res.status(409).json({error:'quote_changed',quote:result.changedQuote});
   res.json(summary(result));
 });

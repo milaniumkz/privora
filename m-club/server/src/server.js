@@ -12,6 +12,7 @@ import { visits } from './visits.js';
 import { referrals } from './referrals.js';
 import { socialChat } from './social-chat.js';
 import { shop } from './shop.js';
+import { discounts } from "./discounts.js";
 import { catalog } from './catalog.js';
 import { db } from './db.js';
 import { management } from './management.js';
@@ -42,7 +43,7 @@ app.use('/console', (_req,res,next) => {
   res.set('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   next();
 }, express.static(fileURLToPath(new URL('../console/', import.meta.url))));
-app.use('/v1',catalog,accounts,management,redemptions,settings,whatsapp,advertising,shop,brands,feed,visits,referrals,socialChat,connectionRoutes(),subscriptionRoutes());
+app.use('/v1',catalog,accounts,management,redemptions,settings,whatsapp,advertising,shop,brands,feed,visits,referrals,socialChat,discounts,connectionRoutes(),subscriptionRoutes());
 app.get('/health',async (_req,res) => {
   try {
     await db.query('SELECT 1 FROM cities LIMIT 1');

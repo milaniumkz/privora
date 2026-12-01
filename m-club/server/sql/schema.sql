@@ -497,3 +497,30 @@ CREATE TABLE IF NOT EXISTS meeting_votes (
   rsvp text NOT NULL CHECK (rsvp IN ('going','maybe','no')),
   PRIMARY KEY (meeting_id,account_id)
 );
+CREATE TABLE IF NOT EXISTS discount_policy (
+  id boolean PRIMARY KEY DEFAULT true CHECK (id),
+  base_percent integer NOT NULL DEFAULT 1 CHECK (base_percent BETWEEN 1 AND 100)
+);
+INSERT INTO discount_policy DEFAULT VALUES ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS discount_policy_history (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  old_percent integer NOT NULL,
+  new_percent integer NOT NULL,
+  actor_id uuid NOT NULL REFERENCES accounts,
+  changed_at timestamptz NOT NULL DEFAULT now(),
+  reason text NOT NULL
+);
+ALTER TABLE branches ADD COLUMN IF NOT EXISTS club_discount_override boolean NOT NULL DEFAULT false;
+ALTER TABLE branches ADD COLUMN IF NOT EXISTS club_discount_percent integer CHECK (club_discount_percent BETWEEN 1 AND 100);
+ALTER TABLE challenges ALTER COLUMN version_id DROP NOT NULL;
+ALTER TABLE challenges ADD COLUMN IF NOT EXISTS checkout_offer_id text REFERENCES offers;
+ALTER TABLE challenges ADD COLUMN IF NOT EXISTS applied_percent integer CHECK (applied_percent BETWEEN 1 AND 100);
+ALTER TABLE challenges ADD COLUMN IF NOT EXISTS discount_kind text CHECK (discount_kind IN ('base','club'));
+ALTER TABLE challenges ADD COLUMN IF NOT EXISTS calculation_total integer
+  GENERATED ALWAYS AS (amount-discount) STORED;
+CREATE TABLE IF NOT EXISTS membership_gifts (
+  reference text PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES accounts,
+  actor_id uuid NOT NULL REFERENCES accounts,
+  created_at timestamptz NOT NULL DEFAULT now()
+);

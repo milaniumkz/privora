@@ -101,7 +101,7 @@ accounts.get('/me/entitlement', auth(), async (req,res) => {
 });
 
 accounts.get('/me/redemptions', auth('client'), async (req,res) => {
-  const {rows} = await db.query(`SELECT id,branch_id,amount,discount,status,confirmed_at FROM challenges
+  const {rows} = await db.query(`SELECT id,branch_id,amount,discount,applied_percent AS percent,discount_kind AS "discountKind",calculation_total AS total,status,confirmed_at FROM challenges
     WHERE client_id=$1 AND (NOT $2::boolean OR commercial) AND status IN ('confirmed','reversed') ORDER BY confirmed_at DESC LIMIT 100`,[req.user.id,production()]);
   res.json(rows);
 });

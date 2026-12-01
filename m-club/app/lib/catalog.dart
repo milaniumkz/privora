@@ -32,6 +32,8 @@ class Partner {
     required this.description,
     required this.image,
     required this.percent,
+    this.basePercent,
+    this.clubPercent,
     required this.address,
     required this.hours,
     required this.phone,
@@ -56,6 +58,8 @@ class Partner {
     description: json['description'] as String,
     image: json['image'] as String,
     percent: json['percent'] as int,
+    basePercent: json['basePercent'] as int?,
+    clubPercent: json['clubPercent'] as int?,
     address: json['address'] as String,
     hours: json['hours'] as String,
     phone: json['phone'] as String,
@@ -84,6 +88,7 @@ class Partner {
   final String? branchId;
   final PartnerCategory category;
   final int percent, minimum;
+  final int? basePercent, clubPercent;
   final int? maximumDiscount;
   final DateTime? startsAt, endsAt;
   final double x, y;
@@ -335,6 +340,19 @@ class ApiCatalog implements Catalog {
         ? '/partner/branches/${Uri.encodeComponent(branch)}/shop/items'
         : '/shop/branches/${Uri.encodeComponent(branch)}/items',
     token: seller ? _clientToken : null,
+  );
+
+  Future<Json> branchDiscount(
+    String branch, {
+    int? savingPercent,
+    bool save = false,
+  }) async => _shopJson(
+    await _request(
+      save ? 'PUT' : 'GET',
+      '/partner/branches/${Uri.encodeComponent(branch)}/discount',
+      token: _clientToken,
+      body: save ? {'clubPercent': savingPercent} : null,
+    ),
   );
 
   Future<List<Json>> staffBranches() =>

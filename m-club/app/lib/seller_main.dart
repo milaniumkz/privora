@@ -424,6 +424,16 @@ class _SellerItemsState extends State<SellerItems> {
           }),
         ),
         const SizedBox(height: 12),
+        OutlinedButton.icon(
+          onPressed: () => showDialog<void>(
+            context: context,
+            builder: (_) =>
+                _ClubDiscountEditor(api: widget.api, branch: _branch!),
+          ),
+          icon: const Icon(Icons.percent),
+          label: const Text('Скидка по подписке'),
+        ),
+        const SizedBox(height: 12),
         FilledButton.icon(
           onPressed: () => _edit(),
           icon: const Icon(Icons.add),
@@ -636,5 +646,111 @@ class _SellerItemEditorState extends State<SellerItemEditor> {
         child: const Text('Сохранить'),
       ),
     ],
+  );
+}
+
+class _ClubDiscountEditor extends StatefulWidget {
+  const _ClubDiscountEditor({required this.api, required this.branch});
+  final ApiCatalog api;
+  final String branch;
+
+  @override
+  State<_ClubDiscountEditor> createState() => _ClubDiscountEditorState();
+}
+
+class _ClubDiscountEditorState extends State<_ClubDiscountEditor> {
+  final _percent = TextEditingController();
+  late Future<Json> _current = _load();
+  bool _saving = false;
+  String? _notice;
+
+  Future<Json> _load() async {
+    final data = await widget.api.branchDiscount(widget.branch);
+    if (mounted) _percent.text = data['clubPercent']?.toString() ?? '';
+    return data;
+  }
+
+  Future<void> _save() async {
+    final input = _percent.text.trim();
+    final percent = int.tryParse(input);
+    if (input.isNotEmpty && (percent == null || percent < 1 || percent > 100)) {
+      setState(
+        () => _notice = 'Введите процент от 1 до 100 или оставьте поле пустым.',
+      );
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _notice = null;
+    });
+    try {
+      final saved = await widget.api.branchDiscount(
+        widget.branch,
+        save: true,
+        savingPercent: percent,
+      );
+      if (mounted)
+        setState(() {
+          _notice = 'Скидка сохранена.';
+          _current = Future.value(saved);
+        });
+    } catch (error) {
+      if (mounted) setState(() => _notice = shopError(error));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _percent.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<Json>(
+    future: _current,
+    builder: (context, snapshot) {
+      final data = snapshot.data;
+      return AlertDialog(
+        title: const Text('Скидки филиала'),
+        content: data == null
+            ? snapshot.hasError
+                  ? TextButton(
+                      onPressed: () => setState(() => _current = _load()),
+                      child: const Text('Повторить загрузку'),
+                    )
+                  : const LinearProgressIndicator()
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Базовая скидка: ${data['basePercent']}%'),
+                  TextField(
+                    controller: _percent,
+                    enabled: !_saving,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Скидка с M Club, %',
+                      helperText: 'Пустое поле оставляет базовую скидку',
+                    ),
+                  ),
+                  if (data['warning'] == true)
+                    const Text('Клубная скидка не выше базовой.'),
+                  if (_notice != null) Text(_notice!),
+                ],
+              ),
+        actions: [
+          TextButton(
+            onPressed: _saving ? null : () => Navigator.pop(context),
+            child: const Text('Закрыть'),
+          ),
+          FilledButton(
+            onPressed: data == null || _saving ? null : _save,
+            child: const Text('Сохранить'),
+          ),
+        ],
+      );
+    },
   );
 }

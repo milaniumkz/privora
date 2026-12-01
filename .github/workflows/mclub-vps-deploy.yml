@@ -3,7 +3,7 @@ name: M Club deploy to VPS
 on:
   push:
     branches: ['m-club/flutter-prototype']
-    paths: ['.github/workflows/mclub-vps-deploy.yml']
+    paths: ['.github/workflows/mclub-vps-deploy.yml', 'm-club/app/lib/club_dock.dart']
   workflow_dispatch:
 
 permissions:

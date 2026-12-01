@@ -48,7 +48,7 @@ class ClubDock extends StatelessWidget {
             ],
           ),
           child: Padding(
-            padding: const EdgeInsets.all(8),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
             child: Semantics(
               container: true,
               explicitChildNodes: true,
@@ -58,7 +58,7 @@ class ClubDock extends StatelessWidget {
                 builder: (context, constraints) {
                   final diameter = ((constraints.maxWidth - 20) / 5).clamp(
                     0.0,
-                    64.0,
+                    56.0,
                   );
                   return Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -124,15 +124,15 @@ class _DockButton extends StatelessWidget {
                     Icon(
                       tab.icon,
                       color: foreground,
-                      size: diameter < 59 ? 19 : 22,
+                      size: diameter < 54 ? 18 : 20,
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 3),
                     Text(
                       tab.label,
                       maxLines: 1,
                       style: TextStyle(
                         color: foreground,
-                        fontSize: diameter < 59 ? 8.8 : 9.6,
+                        fontSize: diameter < 54 ? 8.8 : 9.6,
                         fontWeight: FontWeight.w700,
                         height: 1,
                       ),

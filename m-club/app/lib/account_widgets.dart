@@ -6,6 +6,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'catalog.dart';
+import 'shop_widgets.dart';
 
 String actionError(Object error) {
   final code = error is ApiException ? error.code : null;
@@ -191,6 +192,24 @@ class _AccountActionsState extends State<AccountActions> {
             ],
           ),
         ),
+      OutlinedButton.icon(
+        onPressed: () async {
+          if (!api.signedIn) {
+            final changed = await Navigator.of(context).push<bool>(
+              MaterialPageRoute(builder: (_) => SignInPage(api: api)),
+            );
+            if (!context.mounted || changed != true) return;
+            onSessionChanged();
+          }
+          if (context.mounted) {
+            await Navigator.of(context).push<void>(
+              MaterialPageRoute(builder: (_) => ShopOrdersPage(api: api)),
+            );
+          }
+        },
+        icon: const Icon(Icons.receipt_long_outlined),
+        label: const Text('Мои заказы'),
+      ),
       TextButton(
         onPressed: () => showDialog<void>(
           context: context,

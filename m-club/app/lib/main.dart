@@ -9,6 +9,7 @@ import 'home_banners.dart';
 import 'catalog.dart';
 import 'partner_map.dart';
 import 'street_map.dart';
+import 'shop_widgets.dart';
 
 const jade = Color(0xff183e32);
 const pearl = Color(0xfff3f6f2);
@@ -187,6 +188,10 @@ class _ClubShellState extends State<ClubShell> {
       MaterialPageRoute(
         builder: (context) => PartnerPage(
           partner: partner,
+          api: widget.catalog is ApiCatalog
+              ? widget.catalog as ApiCatalog
+              : null,
+          onSessionChanged: _refresh,
           saved: data.favorites.contains(partner.id),
           onSave: (value) async {
             await widget.catalog.setFavorite(partner.id, value);
@@ -1074,8 +1079,12 @@ class PartnerPage extends StatefulWidget {
     required this.partner,
     required this.saved,
     required this.onSave,
+    this.api,
+    required this.onSessionChanged,
   });
   final Partner partner;
+  final ApiCatalog? api;
+  final VoidCallback onSessionChanged;
   final bool saved;
   final Future<void> Function(bool) onSave;
 
@@ -1086,6 +1095,7 @@ class PartnerPage extends StatefulWidget {
 class _PartnerPageState extends State<PartnerPage> {
   late bool _saved = widget.saved;
   bool _saving = false;
+  int _tab = 0;
 
   Future<void> _toggle() async {
     setState(() => _saving = true);
@@ -1127,59 +1137,109 @@ class _PartnerPageState extends State<PartnerPage> {
             borderRadius: BorderRadius.circular(20),
             child: PartnerPhoto(partner),
           ),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Филиал и контакты',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 8),
-                  Text('Адрес: ${partner.address}'),
-                  Text('График: ${partner.hours}'),
-                  Text('Телефон: ${partner.phone}'),
-                ],
+          SizedBox(
+            width: double.infinity,
+            child: SegmentedButton<int>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(
+                  value: 0,
+                  label: Text('Информация', textAlign: TextAlign.center),
+                ),
+                ButtonSegment(
+                  value: 1,
+                  label: Text('Отзывы', textAlign: TextAlign.center),
+                ),
+                ButtonSegment(
+                  value: 2,
+                  label: Text('Товары и услуги', textAlign: TextAlign.center),
+                ),
+              ],
+              style: SegmentedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 8),
+                textStyle: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              selected: {_tab},
+              onSelectionChanged: (selected) =>
+                  setState(() => _tab = selected.single),
+            ),
+          ),
+          if (_tab != 0)
+            if ((widget.api, partner.branchId) case (
+              final ApiCatalog api,
+              final String branch,
+            ))
+              PartnerShop(
+                key: ValueKey(_tab),
+                api: api,
+                branch: branch,
+                reviews: _tab == 1,
+                onSessionChanged: widget.onSessionChanged,
+              )
+            else
+              Text(
+                _tab == 1
+                    ? 'Отзывов пока нет.'
+                    : 'Партнёр пока не добавил товары и услуги.',
+              )
+          else ...[
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Филиал и контакты',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 8),
+                    Text('Адрес: ${partner.address}'),
+                    Text('График: ${partner.hours}'),
+                    Text('Телефон: ${partner.phone}'),
+                  ],
+                ),
               ),
             ),
-          ),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Условия · скидка ${partner.percent}%',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 8),
-                  Text(partner.terms),
-                  Text(
-                    partner.minimum == 0
-                        ? 'Без минимальной суммы'
-                        : 'Чек от ${tenge(partner.minimum)}',
-                  ),
-                  if (partner.maximumDiscount case final limit?)
-                    Text('Максимальная скидка: ${tenge(limit)}'),
-                  if (partner.startsAt case final starts?)
-                    Text('Действует с ${day(starts)}'),
-                  if (partner.endsAt case final ends?)
-                    Text('Действует до ${day(ends)}'),
-                  Text(partner.restrictions),
-                ],
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Условия · скидка ${partner.percent}%',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(partner.terms),
+                    Text(
+                      partner.minimum == 0
+                          ? 'Без минимальной суммы'
+                          : 'Чек от ${tenge(partner.minimum)}',
+                    ),
+                    if (partner.maximumDiscount case final limit?)
+                      Text('Максимальная скидка: ${tenge(limit)}'),
+                    if (partner.startsAt case final starts?)
+                      Text('Действует с ${day(starts)}'),
+                    if (partner.endsAt case final ends?)
+                      Text('Действует до ${day(ends)}'),
+                    Text(partner.restrictions),
+                  ],
+                ),
               ),
             ),
-          ),
-          FilledButton.icon(
-            onPressed: _saving ? null : _toggle,
-            icon: Icon(_saved ? Icons.bookmark : Icons.bookmark_outline),
-            label: Text(
-              _saved ? 'Убрать из избранного' : 'Сохранить в избранное',
+            FilledButton.icon(
+              onPressed: _saving ? null : _toggle,
+              icon: Icon(_saved ? Icons.bookmark : Icons.bookmark_outline),
+              label: Text(
+                _saved ? 'Убрать из избранного' : 'Сохранить в избранное',
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );

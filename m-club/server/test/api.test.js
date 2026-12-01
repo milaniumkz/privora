@@ -491,3 +491,80 @@ test('Kaspi cashier joins, a single link opens, and only a bound bank operation 
     await new Promise(resolve=>service.close(resolve));
   }
 });
+
+test('partner shop isolates branches and private orders, and supports invoice chat, QR and reviews', async () => {
+  const buyer = (await api('/auth/register',{method:'POST',body:{email:email('shop-buyer'),password},status:201})).token;
+  const outsider = (await api('/auth/register',{method:'POST',body:{email:email('shop-outsider'),password},status:201})).token;
+  const staff = async (role,branch) => {
+    await api('/partner/branches/'+branch+'/staff',{method:'POST',token:admin,status:201,
+      body:{role:'owner',email:email(role),password,reason:'shop fixture'}});
+    return login(role);
+  };
+  const owner = await staff('shop-owner','forma-center');
+  const otherOwner = await staff('shop-other-owner','line-bostandyk');
+  const list = '/partner/branches/forma-center/shop/items';
+  const details = {title:'Кофе на вынос',description:'Выдача в филиале',kind:'product',price:1200,active:true};
+  await api(list,{method:'POST',token:otherOwner,body:details,status:404});
+  const item = await api(list,{method:'POST',token:owner,body:details,status:201});
+  assert((await api('/shop/branches/forma-center/items')).some(row=>row.id===item.id));
+
+  const payload = {id:randomUUID(),itemId:item.id,price:1200,bank:'halyk',phone:'+77010000000'};
+  const create = body => api('/me/shop/orders',{method:'POST',token:buyer,body,status:201});
+  await api('/me/shop/orders',{method:'POST',token:buyer,body:{...payload,price:1},status:409});
+  const [order,retry] = await Promise.all([create(payload),create(payload)]);
+  assert.deepEqual(order,retry);
+  assert.equal(order.status,'requested');
+  assert((await api('/partner/shop/orders',{token:owner})).some(row=>row.id===order.id && row.unread));
+  assert(!(await api('/partner/shop/orders',{token:otherOwner})).some(row=>row.id===order.id));
+  const path = '/shop/orders/'+order.id;
+  await api(path+'/messages',{token:outsider,status:404});
+  await api(path+'/messages',{token:otherOwner,status:404});
+  await api(path+'/messages',{method:'POST',token:buyer,body:{kind:'link',body:'https://example.test'},status:403});
+  await api(path+'/messages',{method:'POST',token:owner,body:{kind:'link',body:'javascript:alert(1)'},status:400});
+  await api(path+'/messages',{method:'POST',token:buyer,body:{kind:'text',body:'Можно забрать вечером?'},status:204});
+  await api(path+'/messages',{method:'POST',token:owner,body:{kind:'link',body:'https://example.test/invoice'},status:204});
+  const png = PNG.sync.write(new PNG({width:2,height:2}));
+  const upload = await fetch(base+'/v1'+path+'/qr',{method:'POST',
+    headers:{Authorization:'Bearer '+owner,'Content-Type':'image/png'},body:png});
+  assert.equal(upload.status,204);
+  const chat = await api(path+'/messages',{token:buyer});
+  assert.equal(chat.order.status,'sent');
+  assert.deepEqual(chat.messages.map(message=>message.kind),['text','link','qr']);
+  const qrPath = base+'/v1'+path+'/messages/'+chat.messages[2].id+'/qr';
+  const photo = await fetch(qrPath,{headers:{Authorization:'Bearer '+buyer}});
+  assert.equal(photo.headers.get('content-type'),'image/png');
+  assert.deepEqual(Buffer.from(await photo.arrayBuffer()),png);
+  assert.equal((await fetch(qrPath,{headers:{Authorization:'Bearer '+outsider}})).status,404);
+  await api(path+'/status',{method:'PATCH',token:buyer,body:{status:'paid'},status:409});
+  assert.equal((await api(path+'/status',{method:'PATCH',token:owner,body:{status:'paid'}})).status,'paid');
+  assert.equal((await api(path+'/status',{method:'PATCH',token:owner,body:{status:'completed'}})).status,'completed');
+  await api(list+'/'+item.id,{method:'PUT',token:owner,body:{...details,price:1500,active:false}});
+  assert(!(await api('/shop/branches/forma-center/items')).some(row=>row.id===item.id));
+  assert.equal((await api(path,{token:buyer})).price,1200);
+  await api('/shop/branches/forma-center/review',{method:'PUT',token:buyer,body:{rating:5,body:'Спасибо!'},status:204});
+  const [review] = await api('/shop/branches/forma-center/reviews');
+  assert.equal(review.rating,5);
+  await api('/admin/shop/reviews/'+review.id,{method:'PATCH',token:admin,body:{hidden:true},status:204});
+  assert(!(await api('/shop/branches/forma-center/reviews')).some(row=>row.id===review.id));
+});
+
+test('bookable services support free appointments and reject simultaneous overlapping confirmations', async () => {
+  const buyer = (await api('/auth/register',{method:'POST',body:{email:email('booking-buyer'),password},status:201})).token;
+  const list = '/partner/branches/forma-center/shop/items';
+  const item = await api(list,{method:'POST',token:admin,status:201,
+    body:{title:'Столик',description:'Бронь на час',kind:'service',price:0,active:true,bookingMinutes:60}});
+  const bookingAt = new Date(Date.now()+86400000).toISOString();
+  const start = () => api('/me/shop/orders',{method:'POST',token:buyer,status:201,
+    body:{id:randomUUID(),itemId:item.id,price:0,bookingAt,phone:'+77010000000'}});
+  const first = await start();
+  const second = await start();
+  const confirm = order => fetch(base+'/v1/shop/orders/'+order.id+'/confirm-booking',
+    {method:'POST',headers:{Authorization:'Bearer '+admin}});
+  const responses = await Promise.all([confirm(first),confirm(second)]);
+  assert.deepEqual(responses.map(response=>response.status).sort(),[200,409]);
+  const winner = responses[0].ok ? first : second;
+  const loser = responses[0].ok ? second : first;
+  assert.equal((await api('/shop/orders/'+winner.id,{token:buyer})).status,'confirmed');
+  await api('/shop/orders/'+winner.id+'/status',{method:'PATCH',token:buyer,body:{status:'cancelled'}});
+  assert.equal((await confirm(loser)).status,200);
+});

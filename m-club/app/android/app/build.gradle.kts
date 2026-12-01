@@ -13,6 +13,8 @@ require(releaseSigning.none { it.isPresent } || releaseSigning.all { it.isPresen
     "Configure all four MCLUB_ANDROID signing variables."
 }
 
+val sellerBuild = providers.environmentVariable("MCLUB_SELLER_BUILD").orNull == "1"
+
 android {
     namespace = "kz.milanium.m_club"
     compileSdk = flutter.compileSdkVersion
@@ -25,7 +27,8 @@ android {
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "kz.milanium.m_club"
+        applicationId = if (sellerBuild) "kz.milanium.m_club.partner" else "kz.milanium.m_club"
+        manifestPlaceholders["clubAppLabel"] = if (sellerBuild) "Privora Партнёр" else "M Club"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion

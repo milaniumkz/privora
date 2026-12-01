@@ -67,6 +67,25 @@ jobs:
           cd m-club/app
           flutter pub get --enforce-lockfile
           flutter build web --no-web-resources-cdn --dart-define=MCLUB_SAME_ORIGIN=true
+          flutter build web --no-web-resources-cdn --target lib/seller_main.dart --base-href /partner/ --output "$RUNNER_TEMP/mclub-deploy/seller"
+          python3 - "$RUNNER_TEMP/mclub-deploy/seller" <<'PYTHON'
+          import json
+          import sys
+          from pathlib import Path
+          root = Path(sys.argv[1])
+          manifest = root / 'manifest.json'
+          data = json.loads(manifest.read_text())
+          data.update(id='/partner/', scope='/partner/', start_url='/partner/',
+                      name='Privora Партнёр', short_name='Privora Партнёр',
+                      description='Заказы, бронирование и каталог для партнёров Privora')
+          manifest.write_text(json.dumps(data, ensure_ascii=False))
+          html = root / 'index.html'
+          html.write_text(html.read_text().replace('<title>M Club</title>', '<title>Privora Партнёр</title>')
+                          .replace('name="apple-mobile-web-app-title" content="M Club"',
+                                   'name="apple-mobile-web-app-title" content="Privora Партнёр"'))
+          PYTHON
+          mkdir -p build/web/partner
+          cp -R "$RUNNER_TEMP/mclub-deploy/seller/." build/web/partner/
           ../deploy/package.sh build/web "$RUNNER_TEMP/mclub-deploy/mclub.tar.gz"
 
       - name: Publish M Club and verify separate HTTPS hosts
@@ -104,6 +123,9 @@ jobs:
           expected_bundle="$(sha256sum m-club/app/build/web/main.dart.js | cut -d ' ' -f 1)"
           public_bundle="$(curl --retry 4 --retry-all-errors --retry-delay 2 --max-time 25 --fail --silent --show-error https://mclub.89.126.192.185.sslip.io/main.dart.js | sha256sum | cut -d ' ' -f 1)"
           [[ "$public_bundle" == "$expected_bundle" ]]
+          expected_seller="$(sha256sum m-club/app/build/web/partner/main.dart.js | cut -d ' ' -f 1)"
+          public_seller="$(curl --retry 4 --retry-all-errors --retry-delay 2 --max-time 25 --fail --silent --show-error https://mclub.89.126.192.185.sslip.io/partner/main.dart.js | sha256sum | cut -d ' ' -f 1)"
+          [[ "$public_seller" == "$expected_seller" ]]
           curl --retry 4 --retry-all-errors --retry-delay 2 --max-time 10 --fail --silent --show-error https://mclub-admin.89.126.192.185.sslip.io/console/ -o /dev/null
 
       - name: Remove temporary deployment credentials

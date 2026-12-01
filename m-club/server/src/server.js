@@ -6,6 +6,7 @@ import { advertising } from './advertising.js';
 import { settings } from './app-settings.js';
 import { whatsapp } from './whatsapp-auth.js';
 import { accounts } from './accounts.js';
+import { shop } from './shop.js';
 import { catalog } from './catalog.js';
 import { db } from './db.js';
 import { management } from './management.js';
@@ -36,7 +37,7 @@ app.use('/console', (_req,res,next) => {
   res.set('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   next();
 }, express.static(fileURLToPath(new URL('../console/', import.meta.url))));
-app.use('/v1',catalog,accounts,management,redemptions,settings,whatsapp,advertising,connectionRoutes(),subscriptionRoutes());
+app.use('/v1',catalog,accounts,management,redemptions,settings,whatsapp,advertising,shop,connectionRoutes(),subscriptionRoutes());
 app.get('/health',async (_req,res) => {
   try {
     await db.query('SELECT 1 FROM cities LIMIT 1');

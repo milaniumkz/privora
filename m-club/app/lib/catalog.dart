@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -25,6 +26,7 @@ class Partner {
   const Partner({
     required this.id,
     required this.cityId,
+    this.branchId,
     required this.name,
     required this.category,
     required this.description,
@@ -48,6 +50,7 @@ class Partner {
   factory Partner.fromJson(Json json) => Partner(
     id: json['id'] as String,
     cityId: json['cityId'] as String,
+    branchId: json['branchId'] as String?,
     name: json['name'] as String,
     category: PartnerCategory.values.byName(json['category'] as String),
     description: json['description'] as String,
@@ -78,6 +81,7 @@ class Partner {
       phone,
       terms,
       restrictions;
+  final String? branchId;
   final PartnerCategory category;
   final int percent, minimum;
   final int? maximumDiscount;
@@ -126,12 +130,18 @@ class ApiCatalog implements Catalog {
     String path, {
     String? token,
     Json? body,
+    List<int>? bytes,
+    String? mediaType,
   }) async {
     final request = http.Request(method, Uri.parse('$baseUrl/v1$path'));
     if (token != null) request.headers['Authorization'] = 'Bearer $token';
     if (body != null) {
       request.headers['Content-Type'] = 'application/json';
       request.body = jsonEncode(body);
+    }
+    if (bytes != null && mediaType != null) {
+      request.headers['Content-Type'] = mediaType;
+      request.bodyBytes = bytes;
     }
     final client = http.Client();
     try {
@@ -293,6 +303,120 @@ class ApiCatalog implements Catalog {
       entitlementData['active'] == true,
       DateTime.tryParse(entitlementData['expiresAt'] as String? ?? ''),
       savings,
+    );
+  }
+
+  Future<Json> staffSignIn({
+    String? email,
+    String? password,
+    String? challenge,
+    String? code,
+  }) async {
+    final response = await _request(
+      'POST',
+      challenge == null ? '/auth/login' : '/auth/email/verify',
+      body: challenge == null
+          ? {'email': email, 'password': password}
+          : {'challengeId': challenge, 'code': code},
+    );
+    final data = _shopJson(response);
+    if (data['token'] case final String token
+        when ['owner', 'admin'].contains(data['role'])) {
+      _clientToken = token;
+    }
+    return data;
+  }
+
+  Json _shopJson(http.Response response) =>
+      jsonDecode(utf8.decode(response.bodyBytes)) as Json;
+
+  Future<List<Json>> shopItems(String branch, {bool seller = false}) => _list(
+    seller
+        ? '/partner/branches/${Uri.encodeComponent(branch)}/shop/items'
+        : '/shop/branches/${Uri.encodeComponent(branch)}/items',
+    token: seller ? _clientToken : null,
+  );
+
+  Future<List<Json>> staffBranches() =>
+      _list('/partner/branches', token: _clientToken);
+
+  Future<void> saveShopItem(String branch, Json body, {String? id}) async {
+    final prefix =
+        '/partner/branches/${Uri.encodeComponent(branch)}/shop/items';
+    await _request(
+      id == null ? 'POST' : 'PUT',
+      id == null ? prefix : '$prefix/${Uri.encodeComponent(id)}',
+      token: _clientToken,
+      body: body,
+    );
+  }
+
+  Future<List<Json>> shopReviews(String branch) =>
+      _list('/shop/branches/${Uri.encodeComponent(branch)}/reviews');
+
+  Future<void> saveShopReview(String branch, int rating, String text) async {
+    await _request(
+      'PUT',
+      '/shop/branches/${Uri.encodeComponent(branch)}/review',
+      token: _clientToken,
+      body: {'rating': rating, 'body': text},
+    );
+  }
+
+  Future<Json> createShopOrder(Json body) async => _shopJson(
+    await _request('POST', '/me/shop/orders', token: _clientToken, body: body),
+  );
+
+  Future<List<Json>> shopOrders({bool seller = false}) => _list(
+    seller ? '/partner/shop/orders' : '/me/shop/orders',
+    token: _clientToken,
+  );
+
+  String _orderPath(String id) => '/shop/orders/${Uri.encodeComponent(id)}';
+
+  Future<Json> shopChat(String id) async => _shopJson(
+    await _request('GET', '${_orderPath(id)}/messages', token: _clientToken),
+  );
+
+  Future<void> sendChat(String id, String kind, String body) async {
+    await _request(
+      'POST',
+      '${_orderPath(id)}/messages',
+      token: _clientToken,
+      body: {'kind': kind, 'body': body},
+    );
+  }
+
+  Future<void> sendShopQr(String id, List<int> bytes, String mediaType) async {
+    await _request(
+      'POST',
+      '${_orderPath(id)}/qr',
+      token: _clientToken,
+      bytes: bytes,
+      mediaType: mediaType,
+    );
+  }
+
+  Future<Uint8List> shopQr(String id, String message) async => (await _request(
+    'GET',
+    '${_orderPath(id)}/messages/${Uri.encodeComponent(message)}/qr',
+    token: _clientToken,
+  )).bodyBytes;
+
+  Future<void> confirmShopBooking(String id) async {
+    await _request(
+      'POST',
+      '${_orderPath(id)}/confirm-booking',
+      token: _clientToken,
+    );
+  }
+
+  Future<void> setShopStatus(String id, String status) async {
+    await _request(
+      'PATCH',
+      '${_orderPath(id)}/status',
+      token: _clientToken,
+      body: {'status': status},
     );
   }
 

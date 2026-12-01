@@ -69,6 +69,10 @@ accounts.delete('/me', auth('client'), async (req,res) => {
     if (!user) return;
     await c.query('DELETE FROM sessions WHERE account_id=$1',[req.user.id]);
     await c.query('DELETE FROM favorites WHERE account_id=$1',[req.user.id]);
+    await c.query('DELETE FROM shop_reviews WHERE account_id=$1',[req.user.id]);
+    await c.query(`UPDATE shop_messages SET body='[deleted]' WHERE sender='buyer'
+      AND order_id IN (SELECT id FROM shop_orders WHERE account_id=$1)`,[req.user.id]);
+    await c.query('UPDATE shop_orders SET phone=NULL WHERE account_id=$1',[req.user.id]);
     await c.query('DELETE FROM entitlements WHERE account_id=$1',[req.user.id]);
     await c.query('DELETE FROM email_challenges WHERE account_id=$1',[req.user.id]);
     if (user.phone) await c.query('DELETE FROM phone_challenges WHERE phone=$1',[user.phone]);

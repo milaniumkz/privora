@@ -1,5 +1,5 @@
 import { app } from './server.js';
-import { validateProductionConfig } from './email-auth.js';
+import { notifyShopOwners, validateProductionConfig } from './email-auth.js';
 import { pollKaspi } from './kaspi/subscriptions.js';
 import { db } from './db.js';
 
@@ -22,9 +22,18 @@ const reconcile = setInterval(async () => {
   finally {checking = false;}
 },5000);
 reconcile.unref();
+let notifying = false;
+const notify = setInterval(async () => {
+  if (notifying) return;
+  notifying = true;
+  try {await notifyShopOwners();} catch {console.error('Shop email notification deferred');}
+  finally {notifying = false;}
+},5000);
+notify.unref();
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.once(signal, () => {
     clearInterval(reconcile);
+    clearInterval(notify);
     server.close(() => db.end());
   });
 }

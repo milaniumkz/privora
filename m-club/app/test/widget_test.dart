@@ -92,6 +92,17 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('pin-line')));
     await tester.pumpAndSettle();
     expect(find.text('Линия Spa'), findsOneWidget);
+    await tester.tap(find.text('Отзывы'));
+    await tester.pumpAndSettle();
+    expect(find.text('Отзывов пока нет.'), findsOneWidget);
+    await tester.tap(find.text('Товары и услуги'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Партнёр пока не добавил товары и услуги.'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Информация'));
+    await tester.pumpAndSettle();
     expect(find.text('Адрес: ул. Тимирязева, 42'), findsOneWidget);
     expect(find.text('На процедуры по записи'), findsOneWidget);
     expect(find.text('Максимальная скидка: 2 000 ₸'), findsOneWidget);
@@ -217,13 +228,10 @@ void main() {
       }
       final chips = find.byType(ChoiceChip);
       expect(chips, findsNWidgets(4));
-      expect(
-        [
-          for (final chip in chips.evaluate())
-            tester.getTopLeft(find.byWidget(chip.widget)).dy,
-        ].toSet(),
-        hasLength(1),
-      );
+      expect({
+        for (final chip in chips.evaluate())
+          tester.getTopLeft(find.byWidget(chip.widget)).dy,
+      }, hasLength(1));
       await tester.tap(find.byKey(const ValueKey('club-tab-profile')));
       await tester.pumpAndSettle();
       expect(find.text('Аккаунт и поддержка M Club.'), findsOneWidget);

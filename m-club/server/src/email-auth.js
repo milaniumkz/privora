@@ -79,3 +79,26 @@ export async function finishEmailChallenge(id, code) {
   requireThat(result,401,'invalid_email_code');
   return result;
 }
+
+export async function notifyShopOwners() {
+  if (!process.env.MCLUB_SMTP_HOST || process.env.MCLUB_STAFF_LOGIN_DISABLED === '1') return;
+  const row = await one(db,`WITH due AS (
+    SELECT order_id,account_id FROM shop_order_notifications WHERE next_attempt<=now()
+    ORDER BY next_attempt LIMIT 1 FOR UPDATE SKIP LOCKED
+  ) UPDATE shop_order_notifications n SET attempts=n.attempts+1,
+    next_attempt=now()+interval '5 minutes' FROM due
+    WHERE n.order_id=due.order_id AND n.account_id=due.account_id RETURNING n.*`);
+  if (!row) return;
+  if (row.attempts <= 5) {
+    const recipient = await one(db,`SELECT a.email FROM accounts a JOIN memberships m ON m.account_id=a.id
+      JOIN shop_orders o ON o.branch_id=m.branch_id WHERE a.id=$1 AND o.id=$2
+      AND a.active AND a.role='owner' AND a.email_verified_at IS NOT NULL`,[row.account_id,row.order_id]);
+    if (recipient?.email) {
+      await nodemailer.createTransport(smtp()).sendMail({
+        from:process.env.MCLUB_EMAIL_FROM,to:recipient.email,subject:'Новый заказ в Privora',
+        text:'У вашего филиала новый заказ или запрос бронирования. Откройте «Заказы» в приложении Privora Партнёр.',
+      });
+    }
+  }
+  await db.query('DELETE FROM shop_order_notifications WHERE order_id=$1 AND account_id=$2',[row.order_id,row.account_id]);
+}

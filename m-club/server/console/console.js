@@ -31,6 +31,9 @@ const scoped = (title, method, path = '', fields = []) => ({ title, method, path
 const action = (title, method, path, ...fields) => ({ title, method, path: typeof path === 'function' ? path : () => path, fields });
 
 const adminActions = [
+  action('Отзывы магазина','GET','/admin/shop/reviews'),
+  action('Скрыть или показать отзыв','PATCH',d => '/admin/shop/reviews/' + url(d.id),id,
+    field('hidden','Скрыть','boolean',['true','false'])),
   action('Реклама · новая кампания','POST','/admin/ad-campaigns',field('branchId','Филиал'),field('title','Название')),
   action('Реклама · условия размещения','PATCH',d => '/admin/ad-campaigns/' + url(d.id) + '/placement',id,
     field('offerId','Оффер'),field('title','Новое название','text',undefined,true),field('fee','Цена размещения, ₸','number'),field('position','Порядок (0–100)','number'),
@@ -89,6 +92,13 @@ function managementActions(role, commercial) {
     field('totalLimit','Лимит для всех клиентов','number',undefined,true),
     field('clientLimit','Лимит на клиента','number',undefined,true));
   return [
+    scoped('Товары и услуги филиала','GET','/shop/items'),
+    scoped('Добавить товар или услугу','POST','/shop/items',[
+      field('title','Название'),field('description','Описание'),
+      field('kind','Тип','text',['product','service']),field('price','Цена, ₸','number'),
+      field('bookingMinutes','Длительность брони, минуты','number',undefined,true),active,
+    ]),
+    action('Заказы магазина','GET','/partner/shop/orders'),
     scoped('Офферы филиала','GET','/offers'),
     {...createOffer,scoped:true},
     action('Отправить на модерацию','POST',d => '/partner/offer-versions/' + url(d.id) + '/submit',id),

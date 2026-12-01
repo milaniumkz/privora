@@ -69,6 +69,16 @@ accounts.delete('/me', auth('client'), async (req,res) => {
     if (!user) return;
     await c.query('DELETE FROM sessions WHERE account_id=$1',[req.user.id]);
     await c.query('DELETE FROM favorites WHERE account_id=$1',[req.user.id]);
+    await c.query('DELETE FROM verified_reviews WHERE account_id=$1',[req.user.id]);
+    await c.query('DELETE FROM brand_follows WHERE account_id=$1',[req.user.id]);
+    await c.query('DELETE FROM social_interests WHERE account_id=$1',[req.user.id]);
+    await c.query('DELETE FROM post_actions WHERE account_id=$1',[req.user.id]);
+    await c.query('DELETE FROM post_comments WHERE account_id=$1',[req.user.id]);
+    await c.query('DELETE FROM chat_settings WHERE account_id=$1',[req.user.id]);
+    await c.query('DELETE FROM social_chat_members WHERE account_id=$1',[req.user.id]);
+    await c.query('DELETE FROM meeting_votes WHERE account_id=$1',[req.user.id]);
+    await c.query("UPDATE social_messages SET body='[deleted]',brand_id=NULL,post_id=NULL WHERE account_id=$1",[req.user.id]);
+    await c.query('UPDATE social_meetings SET join_code=NULL WHERE organizer=$1',[req.user.id]);
     await c.query('DELETE FROM shop_reviews WHERE account_id=$1',[req.user.id]);
     await c.query(`UPDATE shop_messages SET body='[deleted]' WHERE sender='buyer'
       AND order_id IN (SELECT id FROM shop_orders WHERE account_id=$1)`,[req.user.id]);

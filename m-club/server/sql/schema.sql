@@ -174,12 +174,13 @@ ALTER TABLE campaigns
   ADD COLUMN IF NOT EXISTS position integer NOT NULL DEFAULT 0;
 ALTER TABLE subscription_payments
   ADD COLUMN IF NOT EXISTS campaign_id bigint REFERENCES campaigns,
+  ADD COLUMN IF NOT EXISTS promotion_id uuid,
   ALTER COLUMN months DROP NOT NULL;
 ALTER TABLE subscription_payments DROP CONSTRAINT IF EXISTS payment_purpose;
-ALTER TABLE subscription_payments ADD CONSTRAINT payment_purpose CHECK ((months IS NULL) <> (campaign_id IS NULL));
+ALTER TABLE subscription_payments ADD CONSTRAINT payment_purpose CHECK (num_nonnulls(months,campaign_id,promotion_id)=1);
 DROP INDEX IF EXISTS subscription_one_open;
 CREATE UNIQUE INDEX subscription_one_open ON subscription_payments (account_id)
-  WHERE campaign_id IS NULL AND state IN ('creating','unknown','pending');
+  WHERE campaign_id IS NULL AND promotion_id IS NULL AND state IN ('creating','unknown','pending');
 CREATE UNIQUE INDEX IF NOT EXISTS campaign_one_payment ON subscription_payments (campaign_id)
   WHERE campaign_id IS NOT NULL AND state IN ('creating','unknown','pending','paid');
 
@@ -274,4 +275,225 @@ CREATE TABLE IF NOT EXISTS shop_order_notifications (
   attempts integer NOT NULL DEFAULT 0,
   next_attempt timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (order_id,account_id)
+);
+
+ALTER TABLE organizations ADD COLUMN IF NOT EXISTS description text NOT NULL DEFAULT '';
+ALTER TABLE organizations ADD COLUMN IF NOT EXISTS club_terms text NOT NULL DEFAULT '';
+ALTER TABLE organizations ADD COLUMN IF NOT EXISTS verified boolean NOT NULL DEFAULT true;
+ALTER TABLE branches ADD COLUMN IF NOT EXISTS district text;
+CREATE TABLE IF NOT EXISTS brand_staff (
+  organization_id text NOT NULL REFERENCES organizations,
+  account_id uuid NOT NULL REFERENCES accounts,
+  editorial boolean NOT NULL DEFAULT false,
+  advertising boolean NOT NULL DEFAULT false,
+  PRIMARY KEY (organization_id,account_id)
+);
+CREATE TABLE IF NOT EXISTS brand_media (
+  id uuid PRIMARY KEY,
+  organization_id text NOT NULL REFERENCES organizations,
+  content_type text NOT NULL,
+  bytes bytea NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE organizations ADD COLUMN IF NOT EXISTS avatar_id uuid REFERENCES brand_media;
+ALTER TABLE organizations ADD COLUMN IF NOT EXISTS cover_id uuid REFERENCES brand_media;
+CREATE TABLE IF NOT EXISTS brand_posts (
+  id uuid PRIMARY KEY,
+  organization_id text NOT NULL REFERENCES organizations,
+  branch_id text REFERENCES branches,
+  body text NOT NULL,
+  media uuid[] NOT NULL DEFAULT '{}',
+  state text NOT NULL CHECK (state IN ('draft','published','deleted')),
+  publish_at timestamptz,
+  pinned boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS brand_posts_visible ON brand_posts (organization_id,publish_at DESC)
+  WHERE state='published';
+CREATE TABLE IF NOT EXISTS brand_follows (
+  organization_id text NOT NULL REFERENCES organizations,
+  account_id uuid NOT NULL REFERENCES accounts,
+  PRIMARY KEY (organization_id,account_id)
+);
+CREATE TABLE IF NOT EXISTS social_interests (
+  account_id uuid PRIMARY KEY REFERENCES accounts,
+  personalization boolean NOT NULL DEFAULT true,
+  interests text[] NOT NULL DEFAULT '{}',
+  district text
+);
+CREATE TABLE IF NOT EXISTS post_actions (
+  post_id uuid NOT NULL REFERENCES brand_posts,
+  account_id uuid NOT NULL REFERENCES accounts,
+  action text NOT NULL CHECK (action IN ('save','like')),
+  PRIMARY KEY (post_id,account_id,action)
+);
+CREATE TABLE IF NOT EXISTS post_comments (
+  id uuid PRIMARY KEY,
+  post_id uuid NOT NULL REFERENCES brand_posts,
+  account_id uuid NOT NULL REFERENCES accounts,
+  body text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS organic_views (
+  post_id uuid NOT NULL REFERENCES brand_posts,
+  account_id uuid NOT NULL REFERENCES accounts,
+  day date NOT NULL,
+  PRIMARY KEY (post_id,account_id,day)
+);
+CREATE TABLE IF NOT EXISTS verified_reviews (
+  id uuid PRIMARY KEY,
+  organization_id text NOT NULL REFERENCES organizations,
+  branch_id text NOT NULL REFERENCES branches,
+  account_id uuid NOT NULL REFERENCES accounts,
+  source_kind text NOT NULL CHECK (source_kind IN ('qr','booking')),
+  source_id text NOT NULL,
+  rating integer NOT NULL CHECK (rating BETWEEN 1 AND 5),
+  body text NOT NULL,
+  reply text,
+  hidden_reason text,
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (source_kind,source_id)
+);
+CREATE TABLE IF NOT EXISTS review_reports (
+  review_id uuid NOT NULL REFERENCES verified_reviews ON DELETE CASCADE,
+  account_id uuid NOT NULL REFERENCES accounts,
+  reason text NOT NULL,
+  resolved_at timestamptz,
+  PRIMARY KEY (review_id,account_id)
+);
+CREATE TABLE IF NOT EXISTS feed_promotions (
+  id uuid PRIMARY KEY,
+  organization_id text NOT NULL REFERENCES organizations,
+  branch_id text NOT NULL REFERENCES branches,
+  city_id text NOT NULL REFERENCES cities,
+  post_id uuid REFERENCES brand_posts,
+  booking_item_id uuid REFERENCES shop_items,
+  body text,
+  media uuid[] NOT NULL DEFAULT '{}',
+  objective text NOT NULL CHECK (objective IN ('profile','booking','visit')),
+  districts text[] NOT NULL DEFAULT '{}',
+  interests text[] NOT NULL DEFAULT '{}',
+  starts_at timestamptz NOT NULL,
+  ends_at timestamptz NOT NULL,
+  daily_budget integer NOT NULL CHECK (daily_budget>0),
+  total_budget integer NOT NULL CHECK (total_budget>=daily_budget),
+  state text NOT NULL DEFAULT 'draft' CHECK (state IN ('draft','submitted','approved','rejected','active','paused')),
+  moderation_reason text,
+  manual_paid_at timestamptz,
+  payment_reference text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CHECK (ends_at>starts_at),
+  CHECK ((post_id IS NULL) <> (body IS NULL))
+);
+CREATE TABLE IF NOT EXISTS feed_ad_views (
+  id uuid PRIMARY KEY,
+  promotion_id uuid NOT NULL REFERENCES feed_promotions,
+  account_id uuid NOT NULL REFERENCES accounts,
+  day date NOT NULL,
+  cost integer NOT NULL CHECK (cost>0),
+  served_at timestamptz NOT NULL DEFAULT now(),
+  clicked_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS ad_views_promotion ON feed_ad_views (promotion_id,day,account_id);
+CREATE INDEX IF NOT EXISTS ad_views_clicked ON feed_ad_views (account_id,clicked_at DESC) WHERE clicked_at IS NOT NULL;
+CREATE TABLE IF NOT EXISTS feed_hidden_ads (
+  promotion_id uuid NOT NULL REFERENCES feed_promotions,
+  account_id uuid NOT NULL REFERENCES accounts,
+  PRIMARY KEY (promotion_id,account_id)
+);
+ALTER TABLE shop_orders ADD COLUMN IF NOT EXISTS ad_view_id uuid REFERENCES feed_ad_views;
+ALTER TABLE shop_orders ADD COLUMN IF NOT EXISTS completed_at timestamptz;
+ALTER TABLE subscription_payments DROP CONSTRAINT IF EXISTS subscription_payments_promotion_id_fkey;
+ALTER TABLE subscription_payments ADD CONSTRAINT subscription_payments_promotion_id_fkey
+  FOREIGN KEY (promotion_id) REFERENCES feed_promotions;
+ALTER TABLE subscription_payments DROP CONSTRAINT IF EXISTS payment_purpose;
+ALTER TABLE subscription_payments ADD CONSTRAINT payment_purpose CHECK (num_nonnulls(months,campaign_id,promotion_id)=1);
+DROP INDEX IF EXISTS subscription_one_open;
+CREATE UNIQUE INDEX subscription_one_open ON subscription_payments (account_id)
+  WHERE campaign_id IS NULL AND promotion_id IS NULL AND state IN ('creating','unknown','pending');
+CREATE UNIQUE INDEX IF NOT EXISTS promotion_one_payment ON subscription_payments (promotion_id)
+  WHERE promotion_id IS NOT NULL AND state IN ('creating','unknown','pending','paid');
+
+CREATE TABLE IF NOT EXISTS referral_identities (
+  phone_key text PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES accounts,
+  invited_by uuid REFERENCES accounts,
+  credited_at timestamptz NOT NULL DEFAULT now(),
+  CHECK (account_id IS DISTINCT FROM invited_by)
+);
+CREATE INDEX IF NOT EXISTS referrals_inviter ON referral_identities (invited_by);
+CREATE TABLE IF NOT EXISTS referral_rewards (
+  account_id uuid NOT NULL REFERENCES accounts,
+  milestone integer NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (account_id,milestone)
+);
+CREATE TABLE IF NOT EXISTS chat_settings (
+  account_id uuid PRIMARY KEY REFERENCES accounts,
+  handle text UNIQUE NOT NULL,
+  display_name text NOT NULL DEFAULT 'Участник',
+  allow_direct boolean NOT NULL DEFAULT true,
+  allow_groups boolean NOT NULL DEFAULT true
+);
+CREATE TABLE IF NOT EXISTS social_chats (
+  id uuid PRIMARY KEY,
+  creator uuid NOT NULL REFERENCES accounts,
+  title text NOT NULL,
+  direct_key text UNIQUE,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS social_chat_members (
+  chat_id uuid NOT NULL REFERENCES social_chats,
+  account_id uuid NOT NULL REFERENCES accounts,
+  muted boolean NOT NULL DEFAULT false,
+  read_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (chat_id,account_id)
+);
+CREATE INDEX IF NOT EXISTS social_chat_account ON social_chat_members (account_id);
+CREATE TABLE IF NOT EXISTS social_messages (
+  id uuid PRIMARY KEY,
+  chat_id uuid NOT NULL REFERENCES social_chats,
+  account_id uuid NOT NULL REFERENCES accounts,
+  body text,
+  brand_id text REFERENCES organizations,
+  post_id uuid REFERENCES brand_posts,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CHECK (body IS NOT NULL OR brand_id IS NOT NULL)
+);
+CREATE INDEX IF NOT EXISTS social_messages_chat ON social_messages (chat_id,created_at DESC);
+CREATE TABLE IF NOT EXISTS chat_blocks (
+  owner_id uuid NOT NULL REFERENCES accounts,
+  blocked_id uuid NOT NULL REFERENCES accounts,
+  PRIMARY KEY (owner_id,blocked_id)
+);
+CREATE TABLE IF NOT EXISTS chat_reports (
+  message_id uuid NOT NULL REFERENCES social_messages,
+  account_id uuid NOT NULL REFERENCES accounts,
+  reason text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (message_id,account_id)
+);
+CREATE TABLE IF NOT EXISTS social_meetings (
+  id uuid PRIMARY KEY,
+  chat_id uuid NOT NULL REFERENCES social_chats,
+  organizer uuid NOT NULL REFERENCES accounts,
+  title text NOT NULL,
+  winning_option uuid,
+  join_code uuid UNIQUE,
+  booking_id uuid UNIQUE REFERENCES shop_orders,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS meeting_options (
+  id uuid PRIMARY KEY,
+  meeting_id uuid NOT NULL REFERENCES social_meetings,
+  branch_id text NOT NULL REFERENCES branches,
+  item_id uuid REFERENCES shop_items,
+  starts_at timestamptz NOT NULL
+);
+CREATE TABLE IF NOT EXISTS meeting_votes (
+  meeting_id uuid NOT NULL REFERENCES social_meetings,
+  account_id uuid NOT NULL REFERENCES accounts,
+  option_id uuid REFERENCES meeting_options,
+  rsvp text NOT NULL CHECK (rsvp IN ('going','maybe','no')),
+  PRIMARY KEY (meeting_id,account_id)
 );

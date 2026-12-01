@@ -5,6 +5,7 @@ import { auth, identifier, session } from './auth.js';
 import { db, transaction } from './db.js';
 import { one, requireThat, text } from './http.js';
 import { audit } from './management.js';
+import { creditRegistration } from './referrals.js';
 
 export const whatsapp = Router();
 const limit = rateLimit({windowMs:60_000,limit:30,standardHeaders:'draft-8',legacyHeaders:false,
@@ -132,7 +133,7 @@ whatsapp.post('/auth/whatsapp/start',limit,async (req,res) => {
 
 whatsapp.post('/auth/whatsapp/verify',limit,async (req,res) => {
   requireThat(ready() && Boolean(await connection()),503,'whatsapp_unavailable');
-  const {challengeId,code} = req.body ?? {};
+  const {challengeId,code,referral} = req.body ?? {};
   requireThat(typeof challengeId === 'string' && /^[0-9a-f-]{36}$/.test(challengeId)
     && typeof code === 'string' && /^[0-9]{8}$/.test(code),400,'invalid_whatsapp_code');
   const result = await transaction(async c => {
@@ -147,10 +148,12 @@ whatsapp.post('/auth/whatsapp/verify',limit,async (req,res) => {
       return null;
     }
     await c.query('UPDATE phone_challenges SET consumed=true WHERE id::text=$1',[challengeId]);
-    await c.query("INSERT INTO accounts (id,phone,role) VALUES ($1,$2,'client') ON CONFLICT (phone) DO NOTHING",
+    const created = await one(c,"INSERT INTO accounts (id,phone,role) VALUES ($1,$2,'client') ON CONFLICT (phone) DO NOTHING RETURNING id",
       [identifier(),row.phone]);
     const account = await one(c,"SELECT id FROM accounts WHERE phone=$1 AND role='client' AND active",[row.phone]);
-    return account ? {token:await session(c,account.id,true),role:'client'} : null;
+    if (!account) return null;
+    await creditRegistration(c,row.phone,account.id,referral,Boolean(created));
+    return {token:await session(c,account.id,true),role:'client'};
   });
   requireThat(result,401,'invalid_whatsapp_code');
   res.json(result);

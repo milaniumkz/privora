@@ -136,9 +136,12 @@ shop.post('/me/shop/orders',client,async (req,res) => {
     }
     requireThat(!await one(c,`SELECT 1 FROM shop_orders WHERE account_id=$1
       AND created_at>now()-interval '1 minute' OFFSET 9 LIMIT 1`,[req.user.id]),429,'too_many_requests');
-    const created = await one(c,`INSERT INTO shop_orders (id,account_id,item_id,title,kind,branch_id,price,bank,phone,booking_at,booking_minutes)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
-    [id,req.user.id,item.id,item.title,item.kind,item.branch_id,item.price,bank,phone,appointment,item.booking_minutes]);
+    const attribution = appointment ? await one(c,`SELECT v.id FROM feed_ad_views v
+      JOIN feed_promotions p ON p.id=v.promotion_id WHERE v.account_id=$1 AND p.branch_id=$2
+      AND v.clicked_at>=now()-interval '7 days' ORDER BY v.clicked_at DESC LIMIT 1`,[req.user.id,item.branch_id]) : null;
+    const created = await one(c,`INSERT INTO shop_orders (id,account_id,item_id,title,kind,branch_id,price,bank,phone,booking_at,booking_minutes,ad_view_id)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
+    [id,req.user.id,item.id,item.title,item.kind,item.branch_id,item.price,bank,phone,appointment,item.booking_minutes,attribution?.id ?? null]);
     if (process.env.MCLUB_SMTP_HOST && process.env.MCLUB_STAFF_LOGIN_DISABLED !== '1') {
       await c.query(`INSERT INTO shop_order_notifications (order_id,account_id)
         SELECT $1,a.id FROM accounts a JOIN memberships m ON m.account_id=a.id
@@ -236,8 +239,12 @@ shop.patch('/shop/orders/:id/status',participant,async (req,res) => {
       ['requested','sent'].includes(o.status) && target === 'paid') ||
       (['confirmed','paid'].includes(o.status) && target === 'completed'));
     requireThat(canCancel || canProcess,409,'invalid_order_transition');
+    if (target==='completed' && o.booking_at) {
+      requireThat(await one(c,'SELECT 1 WHERE $1::timestamptz<=now()',[o.booking_at]),409,'visit_not_yet_due');
+    }
     const unread = buyer ? 'seller_unread' : 'buyer_unread';
-    const changed = await one(c,`UPDATE shop_orders SET status=$2,${unread}=true,updated_at=now()
+    const changed = await one(c,`UPDATE shop_orders SET status=$2,${unread}=true,updated_at=now(),
+      completed_at=CASE WHEN $2='completed' THEN now() ELSE completed_at END
       WHERE id=$1 RETURNING *`,[o.id,target]);
     await audit(c,req.user,'shop.order_status',o.id,target);
     return changed;

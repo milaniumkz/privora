@@ -74,7 +74,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Твои привилегии'), findsOneWidget);
 
-    await tester.tap(find.widgetWithText(NavigationDestination, 'Карта'));
+    await tester.tap(find.byKey(const ValueKey('club-tab-map')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('category-beauty')));
     await tester.pumpAndSettle();
@@ -142,7 +142,7 @@ void main() {
       isTrue,
     );
     expect(camera.value.storage, before);
-    await tester.tap(find.widgetWithText(NavigationDestination, 'Избранное'));
+    await tester.tap(find.byKey(const ValueKey('club-tab-saved')));
     await tester.pumpAndSettle();
     expect(find.text('Линия Spa'), findsOneWidget);
   });
@@ -186,4 +186,35 @@ void main() {
       expect(find.text('В этом городе пока нет партнёров.'), findsOneWidget);
     },
   );
+  testWidgets('пять круглых вкладок помещаются на экране шириной 320', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 680);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MClubApp(catalog: TestCatalog()));
+    await tester.pumpAndSettle();
+    for (final (id, label) in [
+      ('home', 'Главная'),
+      ('map', 'Карта'),
+      ('qr', 'QR'),
+      ('saved', 'Избранное'),
+      ('profile', 'Профиль'),
+    ]) {
+      final item = find.byKey(ValueKey('club-tab-$id'));
+      final bounds = tester.getRect(item);
+      expect(bounds.width, bounds.height);
+      expect(bounds.width, greaterThanOrEqualTo(48));
+      expect(bounds.left, greaterThanOrEqualTo(12));
+      expect(bounds.right, lessThanOrEqualTo(308));
+      expect(
+        find.descendant(of: item, matching: find.text(label)),
+        findsOneWidget,
+      );
+    }
+    await tester.tap(find.byKey(const ValueKey('club-tab-profile')));
+    await tester.pumpAndSettle();
+    expect(find.text('Аккаунт и поддержка M Club.'), findsOneWidget);
+  });
 }

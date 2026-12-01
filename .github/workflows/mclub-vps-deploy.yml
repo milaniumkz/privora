@@ -101,6 +101,9 @@ jobs:
           curl --retry 4 --retry-all-errors --retry-delay 2 --max-time 10 --fail --silent --show-error https://mclub.89.126.192.185.sslip.io/health | grep -Fx '{"status":"ok"}'
           curl --retry 4 --retry-all-errors --retry-delay 2 --max-time 10 --fail --silent --show-error 'https://mclub.89.126.192.185.sslip.io/v1/offers?city=almaty' |
             python3 -c 'import json,sys; offers=json.load(sys.stdin); assert isinstance(offers,list); assert all("latitude" in offer and "longitude" in offer for offer in offers)'
+          expected_bundle="$(sha256sum m-club/app/build/web/main.dart.js | cut -d ' ' -f 1)"
+          public_bundle="$(curl --retry 4 --retry-all-errors --retry-delay 2 --max-time 25 --fail --silent --show-error https://mclub.89.126.192.185.sslip.io/main.dart.js | sha256sum | cut -d ' ' -f 1)"
+          [[ "$public_bundle" == "$expected_bundle" ]]
           curl --retry 4 --retry-all-errors --retry-delay 2 --max-time 10 --fail --silent --show-error https://mclub-admin.89.126.192.185.sslip.io/console/ -o /dev/null
 
       - name: Remove temporary deployment credentials

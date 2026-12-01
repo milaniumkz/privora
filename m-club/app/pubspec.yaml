@@ -13,6 +13,7 @@ dependencies:
   geolocator: ^14.1.2
   http: ^1.5.0
   latlong2: ^0.10.1
+  lucide_icons_flutter: ^4.0.5
   material_ui: ^1.12.0
   mobile_scanner: ^7.5.0
   shared_preferences: ^2.5.3

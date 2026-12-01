@@ -18,30 +18,36 @@ jobs:
     timeout-minutes: 20
     steps:
       - id: credentials
-        name: Check dedicated deployment secrets
+        name: Check dedicated deployment password
         env:
-          SSH_KEY: ${{ secrets.MCLUB_VPS_SSH_KEY }}
-          KNOWN_HOSTS: ${{ secrets.MCLUB_VPS_KNOWN_HOSTS }}
-          PRODUCTION_ENV: ${{ secrets.MCLUB_PRODUCTION_ENV }}
+          SSHPASS: ${{ secrets.MCLUB_VPS_SSH_PASSWORD }}
         shell: bash
         run: |
-          umask 077
-          missing=0
-          for name in SSH_KEY KNOWN_HOSTS PRODUCTION_ENV; do
-            if [[ -z "${!name}" ]]; then
-              echo "::notice::Deployment credential missing: $name"
-              missing=1
-            fi
-          done
-          if [[ "$missing" == 1 ]]; then
+          if [[ -z "$SSHPASS" ]]; then
+            echo "::notice::Add the MCLUB_VPS_SSH_PASSWORD repository secret to start deployment"
             echo "ready=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          install -d -m 700 "$RUNNER_TEMP/mclub-deploy"
-          printf '%s\n' "$SSH_KEY" > "$RUNNER_TEMP/mclub-deploy/key"
-          printf '%s\n' "$KNOWN_HOSTS" > "$RUNNER_TEMP/mclub-deploy/known_hosts"
-          printf '%s\n' "$PRODUCTION_ENV" > "$RUNNER_TEMP/mclub-deploy/production.env"
           echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Verify server identity and access
+        if: steps.credentials.outputs.ready == 'true'
+        env:
+          SSHPASS: ${{ secrets.MCLUB_VPS_SSH_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v sshpass >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y sshpass
+          fi
+          umask 077
+          install -d -m 700 "$RUNNER_TEMP/mclub-deploy"
+          # Pinned public host key from the previous MTaxi deployment archive.
+          printf '%s\n' '89.126.192.185 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDY8hkshZ0Nhs9jOJzO1aYdJqf2UjZHqpvlnAKDV552G' > "$RUNNER_TEMP/mclub-deploy/known_hosts"
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/mclub-deploy/known_hosts" \
+            -o PreferredAuthentications=password,keyboard-interactive -o NumberOfPasswordPrompts=1 -o ConnectTimeout=10 \
+            root@89.126.192.185 'docker compose version && test ! -L /opt/mclub && test ! -L /opt/mclub/releases'
 
       - uses: actions/checkout@v5
         if: steps.credentials.outputs.ready == 'true'
@@ -63,18 +69,21 @@ jobs:
           flutter build web --no-web-resources-cdn --dart-define=MCLUB_SAME_ORIGIN=true
           ../deploy/package.sh build/web "$RUNNER_TEMP/mclub-deploy/mclub.tar.gz"
 
-      - name: Deploy the isolated Compose project
+      - name: Stage the isolated M Club release
         if: steps.credentials.outputs.ready == 'true'
+        env:
+          SSHPASS: ${{ secrets.MCLUB_VPS_SSH_PASSWORD }}
+          PRODUCTION_ENV: ${{ secrets.MCLUB_PRODUCTION_ENV }}
         shell: bash
         run: |
           set -euo pipefail
           staging="$RUNNER_TEMP/mclub-deploy"
           remote=root@89.126.192.185
           release="/opt/mclub/releases/$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          options=(-i "$staging/key" -o BatchMode=yes -o IdentitiesOnly=yes
+          options=(-o PreferredAuthentications=password,keyboard-interactive -o NumberOfPasswordPrompts=1
             -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$staging/known_hosts"
             -o ConnectTimeout=10)
-          ssh "${options[@]}" "$remote" bash -s -- "$release" <<'REMOTE'
+          sshpass -e ssh "${options[@]}" "$remote" bash -s -- "$release" <<'REMOTE'
           set -euo pipefail
           path="$1"
           test ! -L /opt/mclub
@@ -82,14 +91,26 @@ jobs:
           install -d -m 700 /opt/mclub /opt/mclub/releases
           mkdir -m 700 -- "$path"
           REMOTE
-          scp "${options[@]}" "$staging/mclub.tar.gz" "$staging/production.env" "$remote:$release/"
-          ssh "${options[@]}" "$remote" bash -s -- "$release" <<'REMOTE'
+          sshpass -e scp "${options[@]}" "$staging/mclub.tar.gz" "$remote:$release/"
+          if [[ -n "$PRODUCTION_ENV" ]]; then
+            umask 077
+            printf '%s\n' "$PRODUCTION_ENV" > "$staging/production.env"
+            sshpass -e scp "${options[@]}" "$staging/production.env" "$remote:$release/"
+          fi
+          sshpass -e ssh "${options[@]}" "$remote" bash -s -- "$release" <<'REMOTE'
           set -euo pipefail
           umask 077
           path="$1"
           tar -xzf "$path/mclub.tar.gz" -C "$path"
-          install -m 600 "$path/production.env" "$path/mclub/deploy/.env"
-          rm -- "$path/production.env"
+          if [[ -f "$path/production.env" ]]; then
+            install -m 600 "$path/production.env" "$path/mclub/deploy/.env"
+            rm -- "$path/production.env"
+          elif [[ -f /opt/mclub/.env ]]; then
+            install -m 600 /opt/mclub/.env "$path/mclub/deploy/.env"
+          else
+            echo "::notice::Release uploaded; production configuration still required to start containers"
+            exit 0
+          fi
           cd "$path/mclub/deploy"
           docker compose -p mclub config --quiet
           docker compose -p mclub build api
@@ -110,5 +131,5 @@ jobs:
         run: |
           cleanup="$RUNNER_TEMP/mclub-deploy"
           if [[ -d "$cleanup" ]]; then
-            rm -f -- "$cleanup/key" "$cleanup/known_hosts" "$cleanup/production.env" "$cleanup/mclub.tar.gz"
+            rm -f -- "$cleanup/known_hosts" "$cleanup/production.env" "$cleanup/mclub.tar.gz"
           fi

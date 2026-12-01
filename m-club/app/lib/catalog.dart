@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -132,6 +133,7 @@ class ApiCatalog implements Catalog {
   String? referralCode;
   String? staffRole;
   bool get signedIn => _clientToken != null;
+  final sessionChanges = ValueNotifier<int>(0);
   static const _sessionKey = 'mclub.guest-token';
 
   Future<http.Response> _request(
@@ -234,6 +236,7 @@ class ApiCatalog implements Catalog {
     final account = jsonDecode(response.body) as Json;
     _clientToken = account['token'] as String;
     phone = number;
+    sessionChanges.value++;
   }
 
   Future<void> signOut() async {
@@ -248,12 +251,14 @@ class ApiCatalog implements Catalog {
     _clientToken = null;
     phone = null;
     staffRole = null;
+    sessionChanges.value++;
   }
 
   Future<void> deleteAccount() async {
     await _asViewer((token) => _request('DELETE', '/me', token: token));
     _clientToken = null;
     phone = null;
+    sessionChanges.value++;
   }
 
   Future<List<Json>> ads(String city) =>

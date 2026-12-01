@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -110,10 +112,18 @@ class _ClubShellState extends State<ClubShell> {
     super.initState();
     _load = widget.catalog.load();
     _loadMembership();
+    if (widget.catalog case final ApiCatalog api) {
+      api.sessionChanges.addListener(_onSessionChanged);
+    }
   }
+
+  void _onSessionChanged() => unawaited(_refresh());
 
   @override
   void dispose() {
+    if (widget.catalog case final ApiCatalog api) {
+      api.sessionChanges.removeListener(_onSessionChanged);
+    }
     _camera.dispose();
     super.dispose();
   }
@@ -605,7 +615,10 @@ class _ClubShellState extends State<ClubShell> {
       ClubTab.feed =>
         widget.catalog is ApiCatalog
             ? CityFeed(
-                key: ValueKey(cityId),
+                key: ValueKey((
+                  cityId,
+                  (widget.catalog as ApiCatalog).sessionChanges.value,
+                )),
                 api: widget.catalog as ApiCatalog,
                 city: cityId,
               )

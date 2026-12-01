@@ -577,3 +577,72 @@ CREATE INDEX IF NOT EXISTS challenges_loyalty_total ON challenges (client_id)
 ALTER TABLE shop_orders ADD COLUMN IF NOT EXISTS reschedule_at timestamptz;
 CREATE UNIQUE INDEX IF NOT EXISTS feed_promotions_manual_payment
   ON feed_promotions (payment_reference) WHERE manual_paid_at IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS ad_delivery_settings (
+  id boolean PRIMARY KEY DEFAULT true CHECK (id),
+  config jsonb NOT NULL DEFAULT '{}'
+);
+INSERT INTO ad_delivery_settings DEFAULT VALUES ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS reward_devices (
+  id text PRIMARY KEY,
+  platform text NOT NULL CHECK (platform IN ('android','ios')),
+  account_id uuid NOT NULL REFERENCES accounts,
+  verified_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS reward_nonces (
+  nonce uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES accounts,
+  installation uuid NOT NULL,
+  platform text NOT NULL CHECK (platform IN ('android','ios')),
+  expires_at timestamptz NOT NULL DEFAULT now()+interval '3 minutes',
+  used boolean NOT NULL DEFAULT false
+);
+CREATE TABLE IF NOT EXISTS reward_cohorts (
+  account_id uuid PRIMARY KEY REFERENCES accounts,
+  eligible boolean NOT NULL,
+  assigned_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS reward_attempts (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES accounts,
+  device_id text NOT NULL REFERENCES reward_devices,
+  ad_unit text NOT NULL,
+  threshold integer NOT NULL CHECK (threshold>0),
+  reward_seconds integer NOT NULL CHECK (reward_seconds=86400),
+  state text NOT NULL DEFAULT 'started' CHECK (state IN ('started','ready','activated','expired')),
+  created_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz NOT NULL DEFAULT now()+interval '48 hours',
+  activated_at timestamptz,
+  access_until timestamptz
+);
+CREATE UNIQUE INDEX IF NOT EXISTS reward_open_attempt ON reward_attempts (account_id)
+  WHERE state IN ('started','ready');
+CREATE INDEX IF NOT EXISTS reward_account_attempts ON reward_attempts (account_id, state, access_until);
+CREATE TABLE IF NOT EXISTS reward_views (
+  id uuid PRIMARY KEY,
+  attempt_id uuid NOT NULL REFERENCES reward_attempts,
+  requested_at timestamptz NOT NULL DEFAULT now(),
+  transaction_id text UNIQUE,
+  verified_at timestamptz
+);
+CREATE TABLE IF NOT EXISTS network_ad_totals (
+  day date NOT NULL,
+  network text NOT NULL CHECK (network IN ('admob','yandex')),
+  platform text NOT NULL CHECK (platform IN ('android','ios')),
+  impressions integer NOT NULL CHECK (impressions>=0),
+  clicks integer NOT NULL CHECK (clicks>=0 AND clicks<=impressions),
+  revenue_minor bigint NOT NULL CHECK (revenue_minor>=0),
+  currency text NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
+  PRIMARY KEY (day,network,platform,currency)
+);
+CREATE TABLE IF NOT EXISTS ad_creatives (
+  id uuid PRIMARY KEY,
+  organization_id text NOT NULL REFERENCES organizations,
+  branch_id text NOT NULL REFERENCES branches,
+  booking_item_id uuid REFERENCES shop_items,
+  body text NOT NULL,
+  media uuid[] NOT NULL DEFAULT '{}',
+  surface text NOT NULL CHECK (surface IN ('hero','footer','feed','library')),
+  active boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now()
+);

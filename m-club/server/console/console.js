@@ -31,6 +31,15 @@ const scoped = (title, method, path = '', fields = []) => ({ title, method, path
 const action = (title, method, path, ...fields) => ({ title, method, path: typeof path === 'function' ? path : () => path, fields });
 
 const adminActions = [
+  action('Реклама · сводный отчёт по сетям и пробному доступу','GET','/admin/ad-outcomes'),
+  action('Реклама · импорт сверенного итога сети','PUT','/admin/ad-network-totals',
+    field('day','Дата отчёта','date'),field('network','Сеть','text',['yandex','admob']),
+    field('platform','ОС','text',['android','ios']),field('impressions','Показы','number'),
+    field('clicks','Переходы','number'),field('revenueMinor','Доход в минимальных единицах','number'),
+    field('currency','Валюта ISO'),reason),
+  action('Библиотека креативов','GET','/admin/ad-creatives'),
+  action('Отключить креатив','PATCH',d => '/admin/ad-creatives/' + url(d.id) + '/disable',id),
+
   action('Подтверждение страницы партнёра','PATCH',d => '/admin/brands/' + url(d.id) + '/verification',
     id,field('verified','Подтверждён','boolean',['true','false']),reason),
   action('Продвижение в ленте','GET','/admin/feed-promotions'),
@@ -359,6 +368,102 @@ async function settingsForm() {
   return form;
 }
 
+async function adDeliveryForm() {
+  const config=await api('/admin/ad-delivery');
+  const flags={external:'Сетевые объявления',rewarded:'Пробные 24 часа',yandex:'Баннеры Яндекса',
+    admob:'AdMob',footer:'Нижние блоки',hero:'Баннеры на главной',feed:'Нативный блок в ленте',
+    own:'Собственные креативы',upsell:'Предложения подписки'};
+  const formats=['footer','hero','feed','reward'];
+  const platforms=['android','ios','yandexAndroid','yandexIos'];
+  const formatsFor=os=>os.startsWith('yandex')?['footer','hero']:formats;
+  const specs=[
+    ...Object.entries(flags).map(([key,label])=>field(key,label,'boolean',['false','true'])),
+    field('viewsRequired','Просмотров на активацию','number'),
+    field('holdbackPercent','Контрольная группа, %','number'),
+    field('upsellCooldownHours','Пауза после скрытия предложения, часы','number'),
+    ...platforms.flatMap(os=>formatsFor(os).map(format=>field(os+'_'+format,os+' · '+format,'text',undefined,true))),
+    reason,
+  ];
+  const form=createForm(action('Реклама · сети, места и награды','PUT','/admin/ad-delivery',...specs));
+  const info=document.createElement('p');
+  info.textContent=config.live?'Серверный разрешитель показов включён.':'Серверный разрешитель выключен. Изменение настроек не включает реальные показы.';
+  form.prepend(info);
+  for(const key of [...Object.keys(flags),'viewsRequired','holdbackPercent','upsellCooldownHours'])form.elements[key].value=config[key];
+  for(const os of platforms)for(const format of formatsFor(os))form.elements[os+'_'+format].value=config[os]?.[format] ?? '';
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    const values=Object.fromEntries(new FormData(form));
+    const patch={};
+    for(const key of Object.keys(flags))patch[key]=values[key]==='true';
+    for(const key of ['viewsRequired','holdbackPercent','upsellCooldownHours'])patch[key]=Number(values[key]);
+    for(const os of platforms)patch[os]=Object.fromEntries(formatsFor(os).map(format=>[format,values[os+'_'+format].trim() || null]));
+    const button=form.querySelector('button');
+    button.disabled=true;
+    try{await api('/admin/ad-delivery','PUT',{patch,reason:values.reason});showStatus('Рекламные настройки сохранены.');}
+    catch(error){showStatus('Настройки не сохранены. '+error.message,true);}
+    finally{button.disabled=false;}
+  };
+  return form;
+}
+
+function creativeForm(){
+  const form=createForm(action('Загрузить или заменить креатив','POST','/admin/ad-creatives',
+    field('id','ID для замены (пусто для нового)','text',undefined,true),
+    field('brandId','Бренд'),field('branchId','Филиал'),
+    field('bookingItemId','Услуга для брони','text',undefined,true),
+    field('body','Текст'),field('surface','Место','text',['library','hero','footer','feed']),
+    field('active','Опубликовать','boolean',['false','true']),field('file','Фото или видео','file')));
+  const info=document.createElement('p');
+  info.textContent='PNG, JPEG и WebP до 2 МБ. Видео MP4 H.264 до 12 МБ и 30 секунд. Для черновиков выберите library.';
+  form.prepend(info);
+  const media=document.createElement('div');
+  form.append(media);
+  form.elements.file.accept='image/png,image/jpeg,image/webp,video/mp4';
+  form.elements.file.required=false;
+  let preview;
+  form.elements.file.onchange=()=>{
+    if(preview)URL.revokeObjectURL(preview);
+    media.replaceChildren();
+    const file=form.elements.file.files[0];
+    if(!file)return;
+    preview=URL.createObjectURL(file);
+    const item=document.createElement(file.type==='video/mp4'?'video':'img');
+    item.src=preview;item.alt='Предпросмотр';item.width=240;
+    if(item instanceof HTMLVideoElement){item.controls=true;item.muted=true;}
+    media.append(item);
+  };
+  form.onsubmit=async event=>{
+    event.preventDefault();
+    const button=form.querySelector('button');
+    const values=Object.fromEntries(new FormData(form));
+    const file=values.file;
+    button.disabled=true;
+    try{
+      let ids=[];
+      if(file?.size){
+        const isVideo=file.type==='video/mp4';
+        if(file.size>(isVideo?12:2)*1024*1024)throw Error('Слишком большой файл');
+        const uploaded=await fetch('/v1/partner/brands/'+url(values.brandId)+'/media?purpose=advertising',{
+          method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':file.type},body:file,
+        });
+        const payload=await uploaded.json();
+        if(!uploaded.ok)throw Error(payload.error);
+        ids=[payload.id];
+      }else if(values.id){
+        const old=(await api('/admin/ad-creatives')).find(row=>row.id===values.id);
+        ids=(old?.media??[]).map(row=>row.id);
+      }
+      const body={brandId:values.brandId,branchId:values.branchId,body:values.body,surface:values.surface,
+        bookingItemId:values.bookingItemId||null,active:values.active==='true',media:ids};
+      const path='/admin/ad-creatives'+(values.id?'/'+url(values.id):'');
+      showResult('Креатив',await api(path,values.id?'PUT':'POST',body));
+      showStatus('Креатив сохранён.');
+    }catch(error){showStatus('Креатив не сохранён. '+error.message,true);}
+    finally{button.disabled=false;}
+  };
+  return form;
+}
+
 function cashierQuoteForm() {
   const definition = action('Подтвердить чек','GET','',id);
   const form = createForm(definition);
@@ -435,7 +540,7 @@ async function openOffice(role) {
   const forms = definitions.map(createForm);
   if (role === 'cashier' && commercialQr) forms.splice(3,0,cashierQuoteForm());
   if (role !== 'cashier') forms.push(adFileForm(true));
-  if (role === 'admin') forms.unshift(await settingsForm(),adFileForm());
+  if (role === 'admin') forms.unshift(await settingsForm(),await adDeliveryForm(),creativeForm(),adFileForm());
   actions.replaceChildren(...forms);
   document.querySelector('#role').textContent = roleNames[role];
   login.reset();

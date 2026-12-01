@@ -12,6 +12,7 @@ import 'shop_widgets.dart';
 import 'social_widgets.dart';
 import 'social_chats.dart';
 import 'loyalty.dart';
+import 'advertising.dart';
 
 const jade = Color(0xff183e32);
 const pearl = Color(0xfff3f6f2);
@@ -348,10 +349,31 @@ class _ClubShellState extends State<ClubShell> {
                 ),
               )
             : const Center(child: CircularProgressIndicator()),
-        bottomNavigationBar: ClubDock(
-          selected: _tab,
-          onSelect: _selectTab,
-          social: widget.catalog is ApiCatalog,
+        bottomNavigationBar: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if ((widget.catalog, data) case (
+              final ApiCatalog api,
+              final CatalogData catalog,
+            ) when _tab != ClubTab.qr)
+              AdPanel(
+                key: ValueKey((
+                  'footer',
+                  _cityId(catalog),
+                  _tab,
+                  api.signedIn,
+                  _load,
+                )),
+                api: api,
+                city: _cityId(catalog),
+                surface: 'footer',
+              ),
+            ClubDock(
+              selected: _tab,
+              onSelect: _selectTab,
+              social: widget.catalog is ApiCatalog,
+            ),
+          ],
         ),
       );
     },
@@ -386,6 +408,21 @@ class _ClubShellState extends State<ClubShell> {
                 summary: snapshot.data,
                 onScan: () => _selectTab(ClubTab.qr),
               ),
+            ),
+          if (widget.catalog case final ApiCatalog api)
+            AdPanel(
+              key: ValueKey(('hero', cityId, api.signedIn, _load)),
+              api: api,
+              city: cityId,
+              surface: 'hero',
+            ),
+          if (widget.catalog case final ApiCatalog api)
+            AdPanel(
+              key: ValueKey(('offer', cityId, api.signedIn, _load)),
+              api: api,
+              city: cityId,
+              surface: 'offer',
+              onSubscribe: () => _selectTab(ClubTab.profile),
             ),
           if (data.config['announcement'] case final String announcement
               when announcement.isNotEmpty)
@@ -579,6 +616,8 @@ class _ClubShellState extends State<ClubShell> {
           if (widget.catalog case final ApiCatalog api)
             AccountActions(api: api, onSessionChanged: _refresh),
           if (widget.catalog case final ApiCatalog api) ...[
+            if (api.signedIn && advertisingPlatform != 'web')
+              RewardLink(api: api, onReturn: _refresh),
             OutlinedButton.icon(
               onPressed: () async {
                 final navigator = Navigator.of(context);

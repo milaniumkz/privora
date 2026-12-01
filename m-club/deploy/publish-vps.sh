@@ -123,6 +123,7 @@ server {
   ssl_certificate_key /etc/letsencrypt/live/$app/privkey.pem;
   location = /console { return 302 https://$admin/; }
   location ^~ /console/ { return 302 https://$admin/; }
+  client_max_body_size 13m;
   location ^~ /v1/admin/ { return 404; }
   location / {
     proxy_set_header Host \$host;
@@ -135,7 +136,7 @@ server {
   server_name $admin;
   ssl_certificate /etc/letsencrypt/live/$admin/fullchain.pem;
   ssl_certificate_key /etc/letsencrypt/live/$admin/privkey.pem;
-  client_max_body_size 3m;
+  client_max_body_size 13m;
   location = / { return 302 /console/; }
   location ~ ^/(console/|v1/|health$) {
     proxy_set_header Host \$host;

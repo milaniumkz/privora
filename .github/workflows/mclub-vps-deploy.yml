@@ -2,7 +2,7 @@ name: M Club deploy to VPS
 
 on:
   push:
-    branches: ['m-club/flutter-prototype']
+    branches: ['m-club/social-feed']
     paths: ['.github/workflows/mclub-vps-deploy.yml', 'm-club/app/**', 'm-club/server/**', 'm-club/deploy/**']
   workflow_dispatch:
 
@@ -120,6 +120,10 @@ jobs:
           curl --retry 4 --retry-all-errors --retry-delay 2 --max-time 10 --fail --silent --show-error https://mclub.89.126.192.185.sslip.io/health | grep -Fx '{"status":"ok"}'
           curl --retry 4 --retry-all-errors --retry-delay 2 --max-time 10 --fail --silent --show-error 'https://mclub.89.126.192.185.sslip.io/v1/offers?city=almaty' |
             python3 -c 'import json,sys; offers=json.load(sys.stdin); assert isinstance(offers,list); assert all("latitude" in offer and "longitude" in offer for offer in offers)'
+          curl --retry 4 --retry-all-errors --retry-delay 2 --max-time 10 --fail --silent --show-error 'https://mclub.89.126.192.185.sslip.io/v1/ad-slots?city=almaty&surface=hero' |
+            python3 -c 'import json,sys; assert json.load(sys.stdin)==[]'
+          curl --retry 4 --retry-all-errors --retry-delay 2 --max-time 10 --fail --silent --show-error 'https://mclub.89.126.192.185.sslip.io/v1/brands/forma' |
+            python3 -c 'import json,sys; assert json.load(sys.stdin)["id"]=="forma"'
           expected_bundle="$(sha256sum m-club/app/build/web/main.dart.js | cut -d ' ' -f 1)"
           public_bundle="$(curl --retry 4 --retry-all-errors --retry-delay 2 --max-time 25 --fail --silent --show-error https://mclub.89.126.192.185.sslip.io/main.dart.js | sha256sum | cut -d ' ' -f 1)"
           [[ "$public_bundle" == "$expected_bundle" ]]

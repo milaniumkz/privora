@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { createHmac, randomUUID } from 'node:crypto';
+import { createHmac, randomUUID, generateKeyPairSync, sign } from 'node:crypto';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
@@ -33,6 +33,7 @@ async function login(role) {
 before(async () => {
   if (process.env.MCLUB_TEST_DATABASE !== '1') throw new Error('Use a separate test database and set MCLUB_TEST_DATABASE=1');
   process.env.MCLUB_DEMO_REDEMPTIONS = '1';
+  process.env.MCLUB_ADS_TEST = '1';
   for (const file of ['schema','demo']) {
     const sql = await readFile(new URL(`../sql/${file}.sql`,import.meta.url),'utf8');
     await transaction(c => c.query(sql));
@@ -905,4 +906,116 @@ test('weekly guide needs verified visits and unique outside engagement before a 
   const initial=await api('/me/entitlement',{token:writer.token});
   await api(winner,{method:'PUT',token:admin,body:{reason:'Повтор'},status:204});
   assert.deepEqual(await api('/me/entitlement',{token:writer.token}),initial);
+});
+
+test('signed rewarded views honor a frozen threshold, five activations, device ownership and repeated callbacks',async () => {
+  const {rewardRoutes}=await import('../src/reward.js');
+  const {default: express}=await import('express');
+  const keys=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
+  const marks=new Set();
+  let markerCalls=0;
+  const verifyDevice=async (action,payload)=>{
+    if(action==='mark'){marks.add(payload.markToken);markerCalls++;return {marked:true};}
+    const physical=payload.proof.physical;
+    return {verified:true,binding:payload.installation,state:marks.has(physical)?'used':'clean',markToken:physical};
+  };
+  const fixture=express();
+  fixture.use(express.json());
+  fixture.use('/v1',rewardRoutes({verifyDevice,resolveKey:async()=>keys.publicKey,enabled:()=>true}));
+  fixture.use((error,req,res,next)=>res.status(error.status??500).json({error:error.message}));
+  const service=fixture.listen(0,'127.0.0.1');
+  await once(service,'listening');
+  const bank='ca-app-pub-3940256099942544/5224354917';
+  const settings=(patch)=>api('/admin/ad-delivery',{method:'PUT',token:admin,body:{patch,reason:'QA signed callback'}});
+  const client=async phone=>{
+    const id=identifier();await db.query("INSERT INTO accounts (id,phone,role) VALUES ($1,$2,'client')",[id,phone]);
+    return {id,token:await session(db,id)};
+  };
+  const buyer=await client('+77010000501'), other=await client('+77010000502');
+  const install=identifier(), second=identifier();
+  const local='http://127.0.0.1:'+service.address().port+'/v1';
+  const call=async(path,who,body,status=200)=>{
+    const response=await fetch(local+path,{method:body==null?'GET':'POST',headers:{
+      Authorization:'Bearer '+who.token,...(body==null?{}:{'Content-Type':'application/json'}),
+    },body:body==null?undefined:JSON.stringify(body)});
+    const value=await response.json();
+    assert.equal(response.status,status,JSON.stringify(value));
+    return value;
+  };
+  const prove=async(who,installation,physical,status=200)=>{
+    const {nonce}=await call('/me/reward/nonce',who,{platform:'android',installation});
+    return call('/me/reward/attest',who,{nonce,proof:{physical}},status);
+  };
+  const query=async(view,event=randomUUID(),custom={})=>{
+    const params=new URLSearchParams({ad_unit:bank.split('/').at(-1),custom_data:view.customData,
+      reward_amount:'1',reward_item:'mclub_view',timestamp:String(Date.now()),transaction_id:event,user_id:view.userId,...custom});
+    const canonical=params.toString();
+    const signature=sign('sha256',Buffer.from(canonical),keys.privateKey).toString('base64url');
+    return local+'/ads/admob/ssv?'+canonical+'&signature='+signature+'&key_id=1';
+  };
+  const status=()=>call('/me/reward?platform=android',buyer);
+  const activate=async(device,threshold)=>{
+    const attempt=await call('/me/reward/attempt',buyer,{device});
+    assert.equal(attempt.threshold,threshold);
+    for(let n=1;n<=threshold;n++){
+      const view=await call('/me/reward/attempt/'+attempt.id+'/view',buyer,{});
+      const callback=await query(view);
+      assert.equal((await fetch(callback)).status,200);
+      assert.equal((await fetch(callback)).status,200);
+      if(n<threshold) assert.equal((await status()).attempt.views,n);
+    }
+    const session=await status();
+    assert(session.trialUntil);
+    const log=await db.query(`SELECT extract(epoch FROM access_until-activated_at)::int AS lifetime
+      FROM reward_attempts WHERE id=$1`,[attempt.id]);
+    assert.equal(log.rows[0].lifetime,86400);
+    await db.query("UPDATE reward_attempts SET access_until=now()-interval '1 second' WHERE id=$1",[attempt.id]);
+    return session;
+  };
+  try{
+    await settings({external:true,admob:true,rewarded:true,footer:true,holdbackPercent:0,viewsRequired:3,
+      android:{reward:bank,footer:'ca-app-pub-3940256099942544/6300978111'}});
+    const physical='marked-fixture-hardware-A';
+    const {device}=await prove(buyer,install,physical);
+    await prove(other,install,physical,403);
+    await prove(other,identifier(),physical,403);
+    const attempts=await Promise.all([call('/me/reward/attempt',buyer,{device}),call('/me/reward/attempt',buyer,{device})]);
+    assert.deepEqual(attempts[0],attempts[1]);
+    const attempt=attempts[0];
+    const view=await call('/me/reward/attempt/'+attempt.id+'/view',buyer,{});
+    assert.equal((await fetch(await query(view,randomUUID(),{ad_unit:'0000000000'}))).status,403);
+    const callback=await query(view);
+    for (let batch=0;batch<20;batch++) {
+      await Promise.all(Array.from({length:25},async()=>assert.equal((await fetch(callback)).status,200)));
+    }
+    assert.equal((await status()).attempt.views,1);
+    assert.equal((await status()).trialUntil,null);
+    await settings({viewsRequired:1});
+    assert.equal((await status()).threshold,3);
+    for(let n=2;n<=3;n++){
+      const next=await call('/me/reward/attempt/'+attempt.id+'/view',buyer,{});
+      assert.equal((await fetch(await query(next))).status,200);
+      if(n===2)assert.equal((await status()).trialUntil,null);
+    }
+    assert.equal((await status()).remaining,4);
+    await db.query("UPDATE reward_attempts SET access_until=now()-interval '1 second' WHERE id=$1",[attempt.id]);
+    const {device:secondDevice}=await prove(buyer,second,'marked-fixture-hardware-B');
+    assert.equal(markerCalls,2);
+    const deferred=await call('/me/reward/attempt',buyer,{device:secondDevice});
+    const watched=await call('/me/reward/attempt/'+deferred.id+'/view',buyer,{});
+    await db.query("INSERT INTO entitlements (account_id,expires_at,commercial) VALUES ($1,now()+interval '1 day',true)",[buyer.id]);
+    assert.equal((await fetch(await query(watched))).status,200);
+    assert.equal((await status()).attempt.state,'ready');
+    assert.equal((await status()).remaining,4);
+    await db.query("UPDATE entitlements SET expires_at=now()-interval '1 second' WHERE account_id=$1",[buyer.id]);
+    assert.equal((await call('/me/reward/attempt',buyer,{device:secondDevice})).ready,true);
+    assert.equal((await status()).remaining,3);
+    await db.query("UPDATE reward_attempts SET access_until=now()-interval '1 second' WHERE id=$1",[deferred.id]);
+    for(let remaining=2;remaining>=0;remaining--){
+      assert.equal((await activate(secondDevice,1)).remaining,remaining);
+    }
+    await call('/me/reward/attempt',buyer,{device:secondDevice},409);
+    const report=await api('/admin/ad-outcomes',{token:admin});
+    assert(report.cohorts.some(row=>row.activations===5));
+  }finally{await new Promise(resolve=>service.close(resolve));}
 });

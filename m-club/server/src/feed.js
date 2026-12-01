@@ -7,6 +7,7 @@ import { brandAccess, brandBranch, isoDate, publishedPost } from './brand-access
 import { mediaIds, postProjection, previewMedia } from './brands.js';
 import { visitLedger } from './visits.js';
 import { bankReady } from './kaspi/subscriptions.js';
+import { liveOrFixture } from './ad-settings.js';
 import { production } from './email-auth.js';
 
 export const feed = Router();
@@ -128,7 +129,7 @@ feed.post('/feed',viewer,async (req,res) => {
       FROM unnest($1::uuid[]) id ON CONFLICT DO NOTHING`,[rows.map(row=>row.id),req.user.id]);
     if (!following) {
       const prefs = await one(c,'SELECT * FROM social_interests WHERE account_id=$1',[req.user.id]);
-      const ad = await eligiblePromotion(c,req.user,city,prefs);
+      const ad = liveOrFixture() ? await eligiblePromotion(c,req.user,city,prefs) : null;
       if (ad) rows.splice(Math.min(2,rows.length),0,ad);
     }
     return rows;

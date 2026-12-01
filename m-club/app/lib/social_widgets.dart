@@ -5,6 +5,7 @@ import 'package:video_player/video_player.dart';
 
 import 'account_widgets.dart';
 import 'catalog.dart';
+import 'advertising.dart';
 import 'guides.dart';
 import 'loyalty.dart';
 import 'shop_widgets.dart';
@@ -134,11 +135,30 @@ class _CityFeedState extends State<CityFeed> {
   bool _following = false;
   final _hidden = <String>{};
   late Future<dynamic> _future = _load();
-  Future<dynamic> _load() => widget.api.social(
-    '/feed',
-    method: 'POST',
-    body: {'city': widget.city, 'mode': _following ? 'following' : 'city'},
-  );
+  Future<Json> _load() async {
+    final posts = socialRows(
+      await widget.api.social(
+        '/feed',
+        method: 'POST',
+        body: {'city': widget.city, 'mode': _following ? 'following' : 'city'},
+      ),
+    );
+    if (_following) return {'posts': posts};
+    try {
+      final delivery = await adDelivery(widget.api);
+      final own = delivery['own'] == true
+          ? await ownPlacement(widget.api, widget.city, 'feed')
+          : <Json>[];
+      return {
+        'posts': posts,
+        'own': own,
+        'unit': ((delivery['slots'] as Json)['feed'] as Json?)?['unit'],
+      };
+    } catch (_) {
+      return {'posts': posts};
+    }
+  }
+
   void _reload() => setState(() => _future = _load());
 
   Future<void> _settings() async {
@@ -204,9 +224,22 @@ class _CityFeedState extends State<CityFeed> {
           future: _future,
           reload: _reload,
           builder: (context, data) {
+            final loaded = data as Json;
             final posts = socialRows(
-              data,
+              loaded['posts'],
             ).where((row) => !_hidden.contains(row['id'])).toList();
+            final own = socialRows(
+              loaded['own'] ?? [],
+            ).where((row) => !_hidden.contains(row['id'])).firstOrNull;
+            final organic = posts
+                .where((row) => row['sponsored'] != true)
+                .toList();
+            final hasPaid = posts.any((row) => row['sponsored'] == true);
+            final unit = loaded['unit'] as String?;
+            if (!hasPaid && own != null) {
+              posts.insert(posts.length.clamp(0, 8), own);
+            }
+            final networkAfter = organic.length >= 9 ? organic[8]['id'] : null;
             return RefreshIndicator(
               onRefresh: () async {
                 _reload();
@@ -224,7 +257,7 @@ class _CityFeedState extends State<CityFeed> {
                             : 'В этом городе пока нет публикаций.',
                       ),
                     ),
-                  for (final post in posts)
+                  for (final post in posts) ...[
                     SocialPostCard(
                       key: ValueKey(post['id']),
                       api: widget.api,
@@ -232,6 +265,13 @@ class _CityFeedState extends State<CityFeed> {
                       onHide: () =>
                           setState(() => _hidden.add(post['id'] as String)),
                     ),
+                    if (unit != null && post['id'] == networkAfter)
+                      MobileAdSlot(
+                        key: ValueKey(unit),
+                        unit: unit,
+                        surface: 'feed',
+                      ),
+                  ],
                 ],
               ),
             );
@@ -296,7 +336,7 @@ class _SocialPostCardState extends State<SocialPostCard> {
 
   Future<void> _open() async {
     if (widget.preview) return;
-    if (_ad) {
+    if (_ad && widget.post['viewId'] != null) {
       try {
         await widget.api.social(
           '/feed/ad-views/${widget.post['viewId']}/click',
@@ -342,7 +382,7 @@ class _SocialPostCardState extends State<SocialPostCard> {
                 ? const Text('Закреплено')
                 : null,
             onTap: widget.preview ? null : _open,
-            trailing: _ad && !widget.preview
+            trailing: _ad && !widget.preview && widget.onHide != null
                 ? PopupMenuButton<String>(
                     tooltip: 'Об объявлении',
                     itemBuilder: (_) => const [
@@ -374,10 +414,12 @@ class _SocialPostCardState extends State<SocialPostCard> {
                         );
                       } else {
                         try {
-                          await widget.api.social(
-                            '/feed/ad-views/${post['viewId']}/hide',
-                            method: 'PUT',
-                          );
+                          if (post['viewId'] != null) {
+                            await widget.api.social(
+                              '/feed/ad-views/${post['viewId']}/hide',
+                              method: 'PUT',
+                            );
+                          }
                           if (mounted) widget.onHide?.call();
                         } catch (_) {
                           if (context.mounted) {

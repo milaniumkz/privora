@@ -11,6 +11,7 @@ if (process.env.NODE_ENV === 'production' || !/^mclub_[a-z0-9_]+_qa$/.test(proce
 process.env.MCLUB_WHATSAPP_KEY = randomBytes(32).toString('hex');
 process.env.MCLUB_PHONE_CODE_KEY = randomBytes(32).toString('hex');
 process.env.MCLUB_REAL_REDEMPTIONS = '1';
+process.env.MCLUB_ADS_TEST = '1';
 const {app} = await import('../src/server.js');
 const {db} = await import('../src/db.js');
 const {identifier,passwordHash,session} = await import('../src/auth.js');
@@ -105,6 +106,11 @@ if (!existing.length) {
   await call('/admin/guides',{method:'POST',token:adminToken,body:{
     title:'Гид недели · тест',startsAt:new Date(Date.now()-60000).toISOString(),
     endsAt:new Date(Date.now()+7*86400000).toISOString(),targetPosts:3,minVisits:2,engagement:1,winnersLimit:10,
+  }});
+  await call('/admin/ad-delivery',{method:'PUT',token:adminToken,body:{patch:{own:true},reason:'Тестовые размещения'}});
+  for (const surface of ['hero','footer','feed']) await call('/admin/ad-creatives',{method:'POST',token:adminToken,body:{
+    brandId:'forma',branchId:'forma-center',body:'Тестовый баннер · завтраки и бронь в Forma Coffee',
+    media:[photo.id],surface,active:true,bookingItemId:item.id,
   }});
   await call('/me/feed/preferences',{method:'PUT',token:buyerToken,body:{city:'almaty',personalization:true,interests:['coffee']}});
 }

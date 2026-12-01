@@ -384,6 +384,7 @@
 					"@executable_path/Frameworks",
 				);
 				MCLUB_DISPLAY_NAME = "M Club";
+				MCLUB_ADMOB_IOS_APP_ID = "ca-app-pub-3940256099942544~1458002511";
 				PRODUCT_BUNDLE_IDENTIFIER = "kz.milanium.mClub$(MCLUB_PRODUCT_SUFFIX)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
@@ -566,6 +567,7 @@
 					"@executable_path/Frameworks",
 				);
 				MCLUB_DISPLAY_NAME = "M Club";
+				MCLUB_ADMOB_IOS_APP_ID = "ca-app-pub-3940256099942544~1458002511";
 				PRODUCT_BUNDLE_IDENTIFIER = "kz.milanium.mClub$(MCLUB_PRODUCT_SUFFIX)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";
@@ -589,6 +591,7 @@
 					"@executable_path/Frameworks",
 				);
 				MCLUB_DISPLAY_NAME = "M Club";
+				MCLUB_ADMOB_IOS_APP_ID = "ca-app-pub-3940256099942544~1458002511";
 				PRODUCT_BUNDLE_IDENTIFIER = "kz.milanium.mClub$(MCLUB_PRODUCT_SUFFIX)";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_OBJC_BRIDGING_HEADER = "Runner/Runner-Bridging-Header.h";

@@ -189,7 +189,8 @@ brands.get('/brand-media/:id',async (req,res) => {
     WHERE m.id::text=$1 AND ($2 OR (o.active AND o.verified AND (m.id IN (o.avatar_id,o.cover_id)
       OR EXISTS (SELECT 1 FROM brand_posts p WHERE p.organization_id=o.id AND m.id=ANY(p.media) AND ${publishedPost})
       OR EXISTS (SELECT 1 FROM feed_promotions f WHERE f.organization_id=o.id
-        AND m.id=ANY(f.media) AND f.state='active' AND now()>=f.starts_at AND now()<f.ends_at))))`,[req.params.id,permitsPreview(req.params.id,req.query.preview)]);
+        AND m.id=ANY(f.media) AND f.state='active' AND now()>=f.starts_at AND now()<f.ends_at)
+      OR EXISTS (SELECT 1 FROM ad_creatives ac WHERE ac.organization_id=o.id AND ac.active AND m.id=ANY(ac.media)))))`,[req.params.id,permitsPreview(req.params.id,req.query.preview)]);
   requireThat(row,404,'media_not_found');
   const length = row.bytes.length;
   res.type(row.content_type).set('Accept-Ranges','bytes');

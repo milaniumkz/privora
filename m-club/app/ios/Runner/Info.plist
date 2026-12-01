@@ -6,6 +6,8 @@
 	<string>Местоположение нужно, чтобы показать партнёров M Club рядом с вами.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Камера нужна для сканирования QR-кода чека M Club.</string>
+	<key>GADApplicationIdentifier</key>
+	<string>$(MCLUB_ADMOB_IOS_APP_ID)</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>CFBundleDevelopmentRegion</key>

@@ -1,0 +1,114 @@
+name: M Club deploy to VPS
+
+on:
+  push:
+    branches: ['m-club/flutter-prototype']
+    paths: ['.github/workflows/mclub-vps-deploy.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mclub-vps
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - id: credentials
+        name: Check dedicated deployment secrets
+        env:
+          SSH_KEY: ${{ secrets.MCLUB_VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.MCLUB_VPS_KNOWN_HOSTS }}
+          PRODUCTION_ENV: ${{ secrets.MCLUB_PRODUCTION_ENV }}
+        shell: bash
+        run: |
+          umask 077
+          missing=0
+          for name in SSH_KEY KNOWN_HOSTS PRODUCTION_ENV; do
+            if [[ -z "${!name}" ]]; then
+              echo "::notice::Deployment credential missing: $name"
+              missing=1
+            fi
+          done
+          if [[ "$missing" == 1 ]]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          install -d -m 700 "$RUNNER_TEMP/mclub-deploy"
+          printf '%s\n' "$SSH_KEY" > "$RUNNER_TEMP/mclub-deploy/key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$RUNNER_TEMP/mclub-deploy/known_hosts"
+          printf '%s\n' "$PRODUCTION_ENV" > "$RUNNER_TEMP/mclub-deploy/production.env"
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v5
+        if: steps.credentials.outputs.ready == 'true'
+
+      - uses: subosito/flutter-action@v2
+        if: steps.credentials.outputs.ready == 'true'
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+
+      - name: Build and package M Club
+        if: steps.credentials.outputs.ready == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd m-club/app
+          flutter pub get --enforce-lockfile
+          flutter build web --no-web-resources-cdn --dart-define=MCLUB_SAME_ORIGIN=true
+          ../deploy/package.sh build/web "$RUNNER_TEMP/mclub-deploy/mclub.tar.gz"
+
+      - name: Deploy the isolated Compose project
+        if: steps.credentials.outputs.ready == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          staging="$RUNNER_TEMP/mclub-deploy"
+          remote=root@89.126.192.185
+          release="/opt/mclub/releases/$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          options=(-i "$staging/key" -o BatchMode=yes -o IdentitiesOnly=yes
+            -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$staging/known_hosts"
+            -o ConnectTimeout=10)
+          ssh "${options[@]}" "$remote" bash -s -- "$release" <<'REMOTE'
+          set -euo pipefail
+          path="$1"
+          test ! -L /opt/mclub
+          test ! -L /opt/mclub/releases
+          install -d -m 700 /opt/mclub /opt/mclub/releases
+          mkdir -m 700 -- "$path"
+          REMOTE
+          scp "${options[@]}" "$staging/mclub.tar.gz" "$staging/production.env" "$remote:$release/"
+          ssh "${options[@]}" "$remote" bash -s -- "$release" <<'REMOTE'
+          set -euo pipefail
+          umask 077
+          path="$1"
+          tar -xzf "$path/mclub.tar.gz" -C "$path"
+          install -m 600 "$path/production.env" "$path/mclub/deploy/.env"
+          rm -- "$path/production.env"
+          cd "$path/mclub/deploy"
+          docker compose -p mclub config --quiet
+          docker compose -p mclub build api
+          docker compose -p mclub up -d --no-build --wait --wait-timeout 180
+          docker compose -p mclub exec -T api node -e '
+            Promise.all(["/health", "/", "/console/"].map(async path => {
+              const response = await fetch("http://127.0.0.1:8180" + path);
+              if (!response.ok) throw Error(path + ": " + response.status);
+              if (path === "/health" && (await response.json()).status !== "ok") throw Error("Invalid health response");
+            })).catch(error => { console.error(error.message); process.exitCode = 1; });
+          '
+          docker compose -p mclub port api 8180
+          REMOTE
+
+      - name: Remove temporary deployment credentials
+        if: always()
+        shell: bash
+        run: |
+          cleanup="$RUNNER_TEMP/mclub-deploy"
+          if [[ -d "$cleanup" ]]; then
+            rm -f -- "$cleanup/key" "$cleanup/known_hosts" "$cleanup/production.env" "$cleanup/mclub.tar.gz"
+          fi

@@ -99,6 +99,8 @@ jobs:
           fi
           sshpass -e ssh "${options[@]}" "$remote" bash "$release/publish-vps.sh" "$release"
           curl --retry 4 --retry-all-errors --retry-delay 2 --max-time 10 --fail --silent --show-error https://mclub.89.126.192.185.sslip.io/health | grep -Fx '{"status":"ok"}'
+          curl --retry 4 --retry-all-errors --retry-delay 2 --max-time 10 --fail --silent --show-error 'https://mclub.89.126.192.185.sslip.io/v1/offers?city=almaty' |
+            python3 -c 'import json,sys; offers=json.load(sys.stdin); assert isinstance(offers,list); assert all("latitude" in offer and "longitude" in offer for offer in offers)'
           curl --retry 4 --retry-all-errors --retry-delay 2 --max-time 10 --fail --silent --show-error https://mclub-admin.89.126.192.185.sslip.io/console/ -o /dev/null
 
       - name: Remove temporary deployment credentials

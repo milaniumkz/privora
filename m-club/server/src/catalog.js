@@ -11,7 +11,7 @@ const visible = `FROM offers o JOIN offer_versions v ON v.offer_id=o.id
   WHERE v.status='published' AND v.schedule_span @> now() AND b.active AND p.active`;
 const fields = `o.id,v.category,v.description,v.terms,v.restrictions,v.image,v.percent,v.minimum,v.maximum_discount AS "maximumDiscount",v.starts_at AS "startsAt",v.ends_at AS "endsAt",
   b.id AS "branchId",b.name,b.city_id AS "cityId",b.address,b.hours,b.phone,
-  b.x::float,b.y::float`;
+  b.x::float,b.y::float,b.latitude,b.longitude`;
 
 catalog.get('/cities', async (_req,res) => {
   res.json((await db.query('SELECT id,name FROM cities ORDER BY id')).rows);

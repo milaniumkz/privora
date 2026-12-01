@@ -39,6 +39,8 @@ class Partner {
     this.maximumDiscount,
     this.startsAt,
     this.endsAt,
+    this.latitude,
+    this.longitude,
     required this.x,
     required this.y,
   });
@@ -60,6 +62,8 @@ class Partner {
     maximumDiscount: json['maximumDiscount'] as int?,
     startsAt: DateTime.tryParse(json['startsAt'] as String? ?? ''),
     endsAt: DateTime.tryParse(json['endsAt'] as String? ?? ''),
+    latitude: (json['latitude'] as num?)?.toDouble(),
+    longitude: (json['longitude'] as num?)?.toDouble(),
     x: (json['x'] as num).toDouble(),
     y: (json['y'] as num).toDouble(),
   );
@@ -79,6 +83,7 @@ class Partner {
   final int? maximumDiscount;
   final DateTime? startsAt, endsAt;
   final double x, y;
+  final double? latitude, longitude;
 }
 
 class CatalogData {
@@ -169,6 +174,11 @@ class ApiCatalog implements Catalog {
   Future<T> _asViewer<T>(Future<T> Function(String) action) {
     final token = _clientToken;
     return token == null ? _asGuest(action) : action(token);
+  }
+
+  Future<bool> whatsAppAvailable() async {
+    final response = await _request('GET', '/auth/whatsapp/status');
+    return (jsonDecode(response.body) as Json)['available'] == true;
   }
 
   Future<String> requestWhatsAppCode(String number) async {

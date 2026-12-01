@@ -147,19 +147,50 @@ class _AccountActionsState extends State<AccountActions> {
           child: const Text('Удалить аккаунт'),
         ),
       ] else
-        FilledButton(
-          onPressed: () async {
-            final changed = await showDialog<bool>(
-              context: context,
-              barrierDismissible: false,
-              builder: (context) => SignInDialog(api: api),
-            );
-            if (context.mounted && changed == true) onSessionChanged();
-          },
-          child: const Text('Войти через WhatsApp'),
+        Container(
+          padding: const EdgeInsets.all(22),
+          decoration: BoxDecoration(
+            color: const Color(0xfff3f9f6),
+            borderRadius: BorderRadius.circular(24),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Align(
+                alignment: Alignment.centerLeft,
+                child: Icon(
+                  Icons.person_rounded,
+                  color: Color(0xff25664c),
+                  size: 34,
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                'Войдите в M Club',
+                style: Theme.of(
+                  context,
+                ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Ваше избранное и история скидок будут доступны на любом устройстве.',
+              ),
+              const SizedBox(height: 18),
+              FilledButton.icon(
+                onPressed: () async {
+                  final changed = await Navigator.of(context).push<bool>(
+                    MaterialPageRoute(
+                      builder: (context) => SignInPage(api: api),
+                    ),
+                  );
+                  if (context.mounted && changed == true) onSessionChanged();
+                },
+                icon: const Icon(Icons.chat_bubble_outline_rounded),
+                label: const Text('Войти через WhatsApp'),
+              ),
+            ],
+          ),
         ),
-      if (!api.signedIn)
-        const Text('Для доступа к прежнему аккаунту введите тот же номер.'),
       TextButton(
         onPressed: () => showDialog<void>(
           context: context,
@@ -171,27 +202,48 @@ class _AccountActionsState extends State<AccountActions> {
   );
 }
 
-class SignInDialog extends StatefulWidget {
-  const SignInDialog({super.key, required this.api});
+class SignInPage extends StatefulWidget {
+  const SignInPage({super.key, required this.api});
   final ApiCatalog api;
 
   @override
-  State<SignInDialog> createState() => _SignInDialogState();
+  State<SignInPage> createState() => _SignInPageState();
 }
 
-class _SignInDialogState extends State<SignInDialog> {
+class _SignInPageState extends State<SignInPage> {
   final _phone = TextEditingController();
   final _code = TextEditingController();
   String? _challenge;
   bool _busy = false;
   String? _error;
 
+  late Future<bool> _available = widget.api.whatsAppAvailable();
+
+  String get _number {
+    final clean = _phone.text.trim().replaceAll(RegExp(r'[\s()-]'), '');
+    if (RegExp(r'^8\d{10}$').hasMatch(clean)) return '+7${clean.substring(1)}';
+    if (RegExp(r'^7\d{9}$').hasMatch(clean)) return '+7$clean';
+    if (RegExp(r'^7\d{10}$').hasMatch(clean)) return '+$clean';
+    return clean;
+  }
+
   Future<void> _submit() async {
+    if (_busy) return;
+    final number = _number;
+    if (_challenge == null && !RegExp(r'^\+[1-9]\d{7,14}$').hasMatch(number)) {
+      setState(
+        () => _error = actionError(const ApiException(400, 'invalid_phone')),
+      );
+      return;
+    }
+    if (_challenge != null && !RegExp(r'^\d{8}$').hasMatch(_code.text.trim())) {
+      setState(() => _error = 'Введите все 8 цифр кода.');
+      return;
+    }
     setState(() {
       _busy = true;
       _error = null;
     });
-    final number = _phone.text.trim().replaceAll(RegExp(r'[\s()-]'), '');
     try {
       final challenge = _challenge;
       if (challenge != null) {
@@ -222,52 +274,146 @@ class _SignInDialogState extends State<SignInDialog> {
   @override
   Widget build(BuildContext context) => PopScope(
     canPop: !_busy,
-    child: AlertDialog(
-      scrollable: true,
-      title: const Text('Аккаунт M Club'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (_challenge == null)
-            TextField(
-              controller: _phone,
-              keyboardType: TextInputType.phone,
-              decoration: const InputDecoration(
-                labelText: 'Номер WhatsApp',
-                hintText: '+7 700 000 00 00',
-              ),
-            )
-          else
-            TextField(
-              controller: _code,
-              keyboardType: TextInputType.number,
-              autofillHints: const [AutofillHints.oneTimeCode],
-              decoration: const InputDecoration(labelText: 'Код из WhatsApp'),
-            ),
-          if (_error != null) Text(_error!),
-        ],
+    child: Scaffold(
+      backgroundColor: Colors.white,
+      appBar: AppBar(
+        title: const Text('M Club'),
+        backgroundColor: Colors.white,
       ),
-      actions: [
-        TextButton(
-          onPressed: _busy ? null : () => Navigator.pop(context),
-          child: const Text('Отмена'),
-        ),
-        if (_challenge != null)
-          TextButton(
-            onPressed: _busy
-                ? null
-                : () => setState(() {
-                    _challenge = null;
-                    _error = null;
-                    _code.clear();
-                  }),
-            child: const Text('Изменить номер'),
+      body: SafeArea(
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 456),
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(24, 32, 24, 28),
+              children: [
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Container(
+                    padding: const EdgeInsets.all(17),
+                    decoration: BoxDecoration(
+                      color: const Color(0xffe9f5ee),
+                      borderRadius: BorderRadius.circular(24),
+                    ),
+                    child: const Icon(
+                      Icons.chat_bubble_outline_rounded,
+                      size: 34,
+                      color: Color(0xff25664c),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 24),
+                Text(
+                  _challenge == null ? 'Вход в M Club' : 'Подтвердите номер',
+                  style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  _challenge == null
+                      ? 'Отправим одноразовый код в WhatsApp.'
+                      : 'Код отправлен в WhatsApp на $_number.',
+                  style: Theme.of(context).textTheme.bodyLarge,
+                ),
+                const SizedBox(height: 25),
+                TextField(
+                  key: ValueKey(_challenge == null ? 'phone' : 'code'),
+                  controller: _challenge == null ? _phone : _code,
+                  enabled: !_busy,
+                  keyboardType: _challenge == null
+                      ? TextInputType.phone
+                      : TextInputType.number,
+                  autofillHints: _challenge == null
+                      ? const [AutofillHints.telephoneNumber]
+                      : const [AutofillHints.oneTimeCode],
+                  maxLength: _challenge == null ? null : 8,
+                  decoration: InputDecoration(
+                    labelText: _challenge == null
+                        ? 'Номер WhatsApp'
+                        : 'Код из WhatsApp',
+                    hintText: _challenge == null
+                        ? '+7 700 000 00 00'
+                        : '8 цифр',
+                    prefixIcon: Icon(
+                      _challenge == null
+                          ? Icons.phone_rounded
+                          : Icons.lock_outline_rounded,
+                    ),
+                    filled: true,
+                    fillColor: const Color(0xfff7faf8),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    errorText: _error,
+                    errorMaxLines: 3,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                FutureBuilder<bool>(
+                  future: _available,
+                  builder: (context, snapshot) {
+                    final ready = snapshot.data == true || _challenge != null;
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (snapshot.connectionState == ConnectionState.done &&
+                            !ready)
+                          Container(
+                            padding: const EdgeInsets.all(13),
+                            margin: const EdgeInsets.only(bottom: 12),
+                            decoration: BoxDecoration(
+                              color: const Color(0xfff3f6f4),
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: Text(
+                              snapshot.hasError
+                                  ? 'Не удалось проверить сервис входа.'
+                                  : 'Отправка кодов WhatsApp пока недоступна.',
+                            ),
+                          ),
+                        FilledButton(
+                          onPressed: _busy || !ready ? null : _submit,
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size.fromHeight(52),
+                          ),
+                          child: Text(
+                            _busy
+                                ? 'Подождите…'
+                                : _challenge == null
+                                ? 'Получить код'
+                                : 'Подтвердить',
+                          ),
+                        ),
+                        if (snapshot.connectionState == ConnectionState.done &&
+                            !ready)
+                          TextButton(
+                            onPressed: () => setState(() {
+                              _available = widget.api.whatsAppAvailable();
+                            }),
+                            child: const Text('Проверить ещё раз'),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+                if (_challenge != null)
+                  TextButton(
+                    onPressed: _busy
+                        ? null
+                        : () => setState(() {
+                            _challenge = null;
+                            _error = null;
+                            _code.clear();
+                          }),
+                    child: const Text('Изменить номер'),
+                  ),
+              ],
+            ),
           ),
-        FilledButton(
-          onPressed: _busy ? null : _submit,
-          child: Text(_challenge == null ? 'Получить код' : 'Подтвердить'),
         ),
-      ],
+      ),
     ),
   );
 }

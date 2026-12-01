@@ -56,7 +56,10 @@ test('public catalog, bounds and isolated guest favorites', async () => {
   assert(offers.some(offer => offer.id === 'line'));
   assert(offers.every(offer => offer.category === 'beauty'));
   assert.deepEqual(await api('/offers?city=astana'),[]);
-  assert.equal((await api('/offers/forma')).address,'ул. Байтурсынова, 78');
+  const forma = await api('/offers/forma');
+  assert.equal(forma.address,'ул. Байтурсынова, 78');
+  assert.equal(forma.latitude,43.2426);
+  assert.equal(forma.longitude,76.929);
   const first = (await api('/auth/guest',{method:'POST',status:201})).token;
   const second = (await api('/auth/guest',{method:'POST',status:201})).token;
   await api('/me/favorites/forma',{method:'PUT',token:first,status:204});
@@ -81,6 +84,17 @@ test('branch scopes, offer moderation, test checkout, reports and reversal', asy
     hours:'9–18',phone:'Test phone',x:.5,y:.5,
   }});
 
+  const details = {cityId:'almaty',name:'Integration place',address:'Test address',
+    hours:'9–18',phone:'Test phone',x:.5,y:.5,reason:'GPS test'};
+  await api('/admin/branches/'+branchId+'/details',{method:'PATCH',token:admin,
+    body:{...details,latitude:43.2},status:400});
+  const mapped = await api('/admin/branches/'+branchId+'/details',{method:'PATCH',token:admin,
+    body:{...details,latitude:43.2,longitude:76.9}});
+  assert.equal(mapped.latitude,43.2);
+  assert.equal(mapped.longitude,76.9);
+  const unchanged = await api('/admin/branches/'+branchId+'/details',{method:'PATCH',token:admin,body:details});
+  assert.equal(unchanged.latitude,43.2);
+  assert.equal(unchanged.longitude,76.9);
   await staff(branchId,'owner','owner',admin);
   const owner = await login('owner');
   const cashierAccount = await staff(branchId,'cashier','cashier',owner);

@@ -527,6 +527,18 @@ paths:
                   type: number
                   minimum: 0
                   maximum: 1
+                latitude:
+                  type:
+                  - number
+                  - 'null'
+                  minimum: -85.0511
+                  maximum: 85.0511
+                longitude:
+                  type:
+                  - number
+                  - 'null'
+                  minimum: -180
+                  maximum: 180
               required:
               - id
               - organizationId
@@ -2076,6 +2088,18 @@ paths:
                   type: number
                 reason:
                   type: string
+                latitude:
+                  type:
+                  - number
+                  - 'null'
+                  minimum: -85.0511
+                  maximum: 85.0511
+                longitude:
+                  type:
+                  - number
+                  - 'null'
+                  minimum: -180
+                  maximum: 180
               required:
               - cityId
               - name
@@ -2470,6 +2494,18 @@ components:
           - string
           - 'null'
           format: date-time
+        latitude:
+          type:
+          - number
+          - 'null'
+          minimum: -85.0511
+          maximum: 85.0511
+        longitude:
+          type:
+          - number
+          - 'null'
+          minimum: -180
+          maximum: 180
       required:
       - id
       - branchId
@@ -2490,6 +2526,8 @@ components:
       - y
       - startsAt
       - endsAt
+      - latitude
+      - longitude
     Credentials:
       type: object
       properties:

@@ -6,9 +6,10 @@ import 'account_widgets.dart';
 import 'home_banners.dart';
 import 'catalog.dart';
 import 'partner_map.dart';
+import 'street_map.dart';
 
 const jade = Color(0xff183e32);
-const pearl = Color(0xfff6f3eb);
+const pearl = Colors.white;
 const champagne = Color(0xffecd6a4);
 
 void main() {
@@ -48,15 +49,19 @@ class MClubApp extends StatelessWidget {
 }
 
 enum ClubTab {
-  home('Главная', Icons.home_outlined),
-  map('Карта', Icons.map_outlined),
-  qr('QR', Icons.qr_code),
-  saved('Избранное', Icons.bookmark_outline),
-  profile('Профиль', Icons.person_outline);
+  home(
+    'Главная',
+    Icons.space_dashboard_outlined,
+    Icons.space_dashboard_rounded,
+  ),
+  map('Карта', Icons.explore_outlined, Icons.explore_rounded),
+  qr('QR', Icons.qr_code_scanner_rounded, Icons.qr_code_scanner_rounded),
+  saved('Избранное', Icons.favorite_border_rounded, Icons.favorite_rounded),
+  profile('Профиль', Icons.person_outline_rounded, Icons.person_rounded);
 
-  const ClubTab(this.label, this.icon);
+  const ClubTab(this.label, this.icon, this.selectedIcon);
   final String label;
-  final IconData icon;
+  final IconData icon, selectedIcon;
 }
 
 class ClubShell extends StatefulWidget {
@@ -69,6 +74,8 @@ class ClubShell extends StatefulWidget {
 
 class _ClubShellState extends State<ClubShell> {
   final _camera = TransformationController();
+  final _streetViewports = <String, StreetViewport>{};
+  bool _allowAutomaticLocation = true;
   late Future<CatalogData> _load;
   String? _chosenCity;
   Future<Json>? _cashierCapabilities;
@@ -142,6 +149,8 @@ class _ClubShellState extends State<ClubShell> {
     if (!mounted || cityId == null || cityId == current) return;
     setState(() {
       _chosenCity = cityId;
+      _allowAutomaticLocation = false;
+      _showList = false;
       _category = PartnerCategory.all;
       _camera.value = Matrix4.identity();
       _tab = ClubTab.map;
@@ -213,20 +222,62 @@ class _ClubShellState extends State<ClubShell> {
                 ),
               )
             : const Center(child: CircularProgressIndicator()),
-        bottomNavigationBar: NavigationBar(
-          selectedIndex: _tab.index,
-          onDestinationSelected: (index) => _selectTab(ClubTab.values[index]),
-          destinations: [
-            for (final tab in ClubTab.values)
-              NavigationDestination(icon: Icon(tab.icon), label: tab.label),
-          ],
+        bottomNavigationBar: SafeArea(
+          minimum: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+          child: Align(
+            alignment: Alignment.bottomCenter,
+            heightFactor: 1,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 540),
+              child: Container(
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(28),
+                  border: Border.all(color: const Color(0xffe7eee9)),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x26183e32),
+                      blurRadius: 28,
+                      offset: Offset(0, 8),
+                    ),
+                    BoxShadow(
+                      color: Color(0x0d183e32),
+                      blurRadius: 10,
+                      offset: Offset(0, 2),
+                    ),
+                  ],
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(28),
+                  child: NavigationBar(
+                    height: 68,
+                    elevation: 0,
+                    backgroundColor: Colors.transparent,
+                    indicatorColor: const Color(0xffdcefe6),
+                    selectedIndex: _tab.index,
+                    onDestinationSelected: (index) =>
+                        _selectTab(ClubTab.values[index]),
+                    destinations: [
+                      for (final tab in ClubTab.values)
+                        NavigationDestination(
+                          icon: Icon(tab.icon),
+                          selectedIcon: Icon(tab.selectedIcon, color: jade),
+                          label: tab.label,
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
         ),
       );
     },
   );
 
   Widget _content(CatalogData data) {
-    final cityPartners = data.partners.where((p) => p.cityId == _cityId(data));
+    final cityId = _cityId(data);
+    final cityPartners = data.partners.where((p) => p.cityId == cityId);
     final featured =
         cityPartners
             .where((p) => p.id == data.config['featuredOfferId'])
@@ -325,6 +376,21 @@ class _ClubShellState extends State<ClubShell> {
             selected: _category,
             onSelect: (category) => setState(() => _category = category),
           ),
+          if (!_showList && widget.catalog is ApiCatalog)
+            StreetMap(
+              key: ValueKey('street-map-$cityId'),
+              city: cityId,
+              partners: filtered,
+              initialViewport: _streetViewports[cityId],
+              locateAutomatically:
+                  _allowAutomaticLocation &&
+                  !_streetViewports.containsKey(cityId),
+              onAutomaticLocation: () => _allowAutomaticLocation = false,
+              onViewport: (viewport) {
+                _streetViewports[cityId] = viewport;
+              },
+              onPartner: (partner) => _openPartner(partner, data),
+            ),
           if (filtered.isEmpty) ...[
             const Text('Здесь пока нет мест по выбранным фильтрам.'),
             if (!_showList)
@@ -338,7 +404,7 @@ class _ClubShellState extends State<ClubShell> {
                 partner: partner,
                 onTap: () => _openPartner(partner, data),
               )
-          else
+          else if (widget.catalog is! ApiCatalog)
             PartnerMap(
               partners: filtered,
               camera: _camera,

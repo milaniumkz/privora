@@ -13,3 +13,9 @@ SELECT d.*, 'published' FROM (VALUES
 ('line','beauty','Уход и массаж','На выбранные процедуры по записи','Не суммируется с другими акциями.','spa.jpg',20,5000)
 ) AS d(offer_id,category,description,terms,restrictions,image,percent,minimum)
 WHERE NOT EXISTS (SELECT 1 FROM offer_versions v WHERE v.offer_id = d.offer_id);
+UPDATE branches SET latitude=43.2426, longitude=76.9290
+WHERE id='forma-center' AND phone='+7 (000) 000-00-01' AND latitude IS NULL AND longitude IS NULL;
+UPDATE branches SET latitude=43.2259, longitude=76.9175
+WHERE id='line-bostandyk' AND phone='+7 (000) 000-00-02' AND latitude IS NULL AND longitude IS NULL;
+UPDATE branches SET latitude=43.2306, longitude=76.9596
+WHERE id='drive-medeu' AND phone='+7 (000) 000-00-03' AND latitude IS NULL AND longitude IS NULL;

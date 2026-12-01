@@ -57,14 +57,23 @@ management.patch('/admin/partners/:id', admin, async (req,res) => {
   res.sendStatus(204);
 });
 
+function branchCoordinates(body) {
+  const {latitude,longitude} = body;
+  if (latitude === undefined && longitude === undefined) return [null,null,false];
+  requireThat((latitude === null && longitude === null) ||
+    (Number.isFinite(latitude) && Math.abs(latitude)<=85.0511 &&
+      Number.isFinite(longitude) && Math.abs(longitude)<=180),400,'invalid_coordinates');
+  return [latitude,longitude,true];
+}
+
 management.post('/admin/branches', admin, async (req,res) => {
   const b = req.body ?? {};
   const id = slug(b.id);
   requireThat([b.x,b.y].every(value => typeof value === 'number' && value >= 0 && value <= 1),400,'invalid_coordinates');
   await transaction(async c => {
-    await c.query(`INSERT INTO branches (id,organization_id,city_id,name,address,hours,phone,x,y)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-      [id,slug(b.organizationId),slug(b.cityId),text(b.name),text(b.address),text(b.hours),text(b.phone),b.x,b.y]);
+    await c.query(`INSERT INTO branches (id,organization_id,city_id,name,address,hours,phone,x,y,latitude,longitude)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+      [id,slug(b.organizationId),slug(b.cityId),text(b.name),text(b.address),text(b.hours),text(b.phone),b.x,b.y,...branchCoordinates(b).slice(0,2)]);
     await audit(c,req.user,'branch.created',id);
   });
   res.status(201).json({id});
@@ -74,9 +83,10 @@ management.patch('/admin/branches/:id/details',admin,async (req,res) => {
   const b = req.body ?? {};
   requireThat([b.x,b.y].every(value => typeof value === 'number' && value >= 0 && value <= 1),400,'invalid_coordinates');
   const branch = await transaction(async c => {
-    const saved = await one(c,`UPDATE branches SET city_id=$2,name=$3,address=$4,hours=$5,phone=$6,x=$7,y=$8
-      WHERE id=$1 RETURNING id,name,city_id,address,hours,phone,x,y`,
-    [req.params.id,slug(b.cityId),text(b.name),text(b.address),text(b.hours),text(b.phone),b.x,b.y]);
+    const saved = await one(c,`UPDATE branches SET city_id=$2,name=$3,address=$4,hours=$5,phone=$6,x=$7,y=$8,
+        latitude=CASE WHEN $11 THEN $9 ELSE latitude END, longitude=CASE WHEN $11 THEN $10 ELSE longitude END
+      WHERE id=$1 RETURNING id,name,city_id,address,hours,phone,x,y,latitude,longitude`,
+    [req.params.id,slug(b.cityId),text(b.name),text(b.address),text(b.hours),text(b.phone),b.x,b.y,...branchCoordinates(b)]);
     requireThat(saved,404,'branch_not_found');
     await audit(c,req.user,'branch.details',saved.id,text(b.reason,300));
     return saved;

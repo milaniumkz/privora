@@ -195,3 +195,13 @@ CREATE INDEX IF NOT EXISTS campaign_click_attribution ON campaign_events (accoun
 ALTER TABLE campaigns DROP CONSTRAINT IF EXISTS campaigns_status_check;
 ALTER TABLE campaigns ADD CONSTRAINT campaigns_status_check
   CHECK (status IN ('requested','approved','active','paused','closed','rejected'));
+
+ALTER TABLE branches
+  ADD COLUMN IF NOT EXISTS latitude double precision CHECK (latitude BETWEEN -85.0511 AND 85.0511),
+  ADD COLUMN IF NOT EXISTS longitude double precision CHECK (longitude BETWEEN -180 AND 180);
+UPDATE branches SET latitude=43.2426, longitude=76.9290
+WHERE id='forma-center' AND phone='+7 (000) 000-00-01' AND latitude IS NULL AND longitude IS NULL;
+UPDATE branches SET latitude=43.2259, longitude=76.9175
+WHERE id='line-bostandyk' AND phone='+7 (000) 000-00-02' AND latitude IS NULL AND longitude IS NULL;
+UPDATE branches SET latitude=43.2306, longitude=76.9596
+WHERE id='drive-medeu' AND phone='+7 (000) 000-00-03' AND latitude IS NULL AND longitude IS NULL;

@@ -60,11 +60,11 @@ const adminActions = [
   action('Изменить данные филиала','PATCH',d => '/admin/branches/' + url(d.id) + '/details',id,
     field('cityId','Идентификатор города'),field('name','Название'),field('address','Адрес'),
     field('hours','Часы работы'),field('phone','Телефон'),
-    field('x','X на схеме (0–1)','decimal'),field('y','Y на схеме (0–1)','decimal'),reason),
+    field('x','X на схеме (0–1)','decimal'),field('y','Y на схеме (0–1)','decimal'),field('latitude','Широта GPS','coordinate',undefined,true),field('longitude','Долгота GPS','coordinate',undefined,true),reason),
   action('Создать филиал', 'POST', '/admin/branches', id, field('organizationId','Идентификатор партнёра'),
     field('cityId','Идентификатор города'), field('name','Название'),
     field('address','Адрес'),field('hours','Часы работы'),field('phone','Телефон'),
-    field('x','X на схеме (0–1)','decimal'),field('y','Y на схеме (0–1)','decimal')),
+    field('x','X на схеме (0–1)','decimal'),field('y','Y на схеме (0–1)','decimal'),field('latitude','Широта GPS','coordinate',undefined,true),field('longitude','Долгота GPS','coordinate',undefined,true)),
   action('Изменить доступность филиала','PATCH',d => '/admin/branches/' + url(d.id), id, active, reason),
   action('Версии на модерации','GET','/admin/offer-versions'),
   action('Модерация оффера','POST',d => '/admin/offer-versions/' + url(d.id) + '/moderate',id,
@@ -187,7 +187,8 @@ function createForm(definition) {
     if (spec.options) {
       for (const value of spec.options) input.add(new Option(value,value));
     } else {
-      input.type = spec.type === 'decimal' ? 'number' : spec.type;
+      input.type = ['decimal','coordinate'].includes(spec.type) ? 'number' : spec.type;
+      if (spec.type === 'coordinate') input.step = 'any';
       if (spec.type === 'decimal') { input.step = 'any'; input.min = 0; input.max = 1; }
       if (spec.type === 'password') {
         if (spec.name === 'code') {
@@ -218,7 +219,7 @@ function createForm(definition) {
           delete values[spec.name];
           continue;
         }
-        if (['number','decimal'].includes(spec.type)) values[spec.name] = Number(values[spec.name]);
+        if (['number','decimal','coordinate'].includes(spec.type)) values[spec.name] = Number(values[spec.name]);
         if (spec.type === 'boolean') values[spec.name] = values[spec.name] === 'true';
       }
       const body = definition.method === 'GET' ? undefined : values;

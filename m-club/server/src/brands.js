@@ -1,4 +1,5 @@
 import express, { Router } from 'express';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -15,6 +16,19 @@ const editor = auth('owner','cashier','admin');
 const client = auth('client');
 const admin = auth('admin');
 const runProbe = promisify(execFile);
+const localPreviewKey = randomBytes(32);
+const mediaHmac = (id,until) => createHmac('sha256',process.env.MCLUB_QR_KEY ?? localPreviewKey)
+  .update(`brand-media:${id}:${until}`).digest('hex');
+export function previewMedia(media) {
+  const until = Math.floor(Date.now()/1000)+300;
+  return media.map(row=>({...row,preview:`${until}.${mediaHmac(row.id,until)}`}));
+}
+function permitsPreview(id,token) {
+  const match = typeof token==='string' && /^(\d{10,12})\.([a-f0-9]{64})$/.exec(token);
+  if (!match || Number(match[1])<=Date.now()/1000) return false;
+  return timingSafeEqual(Buffer.from(mediaHmac(id,match[1])),Buffer.from(match[2]));
+}
+
 const postFields = `p.id,p.organization_id AS "brandId",p.branch_id AS "branchId",o.name AS brand,
   p.body,p.state,p.pinned,p.publish_at AS "publishAt",o.avatar_id AS "avatarId",
   (SELECT coalesce(json_agg(json_build_object('id',m.id,'type',m.content_type) ORDER BY x.ord),'[]')
@@ -32,6 +46,16 @@ export async function mediaIds(c,brand,values,max = 8,photosOnly = false) {
   return values;
 }
 
+brands.patch('/admin/brands/:id/verification',admin,async (req,res) => {
+  requireThat(typeof req.body?.verified==='boolean',400,'invalid_status');
+  await transaction(async c => {
+    const brand = await one(c,'UPDATE organizations SET verified=$2 WHERE id=$1 RETURNING id',
+      [req.params.id,req.body.verified]);
+    requireThat(brand,404,'brand_not_found');
+    await audit(c,req.user,'brand.verification_changed',brand.id,text(req.body?.reason,300));
+  });
+  res.sendStatus(204);
+});
 brands.get('/brands',async (req,res) => {
   const q = typeof req.query.q==='string' ? req.query.q.trim().slice(0,120) : '';
   const city = typeof req.query.city==='string' ? req.query.city : null;
@@ -48,12 +72,15 @@ brands.get('/brands/:id',async (req,res) => {
     cover_id AS "coverId",(SELECT count(*)::int FROM brand_follows WHERE organization_id=o.id) AS followers
     FROM organizations o WHERE id=$1 AND active AND verified`,[req.params.id]);
   requireThat(row,404,'brand_not_found');
-  const {rows} = await db.query(`SELECT b.id,b.name,b.address,b.hours,b.phone,b.city_id AS "cityId",b.district,
+  const {rows} = await db.query(`SELECT b.id,b.name,b.address,b.hours,b.phone,b.city_id AS "cityId",b.district,dp.base_percent AS "basePercent",
+    CASE WHEN b.club_discount_override THEN b.club_discount_percent ELSE
+      (SELECT v.percent FROM offers o JOIN offer_versions v ON v.offer_id=o.id WHERE o.branch_id=b.id
+      AND v.status='published' AND v.schedule_span @> now() ORDER BY o.id LIMIT 1) END AS "clubPercent",
     (SELECT coalesce(json_agg(json_build_object('id',i.id,'title',i.title,'price',i.price,'kind',i.kind,
       'description',i.description,'bookingMinutes',i.booking_minutes) ORDER BY i.created_at DESC),'[]')
       FROM (SELECT * FROM shop_items WHERE branch_id=b.id AND active ORDER BY created_at DESC LIMIT 100) i) AS items,
     (SELECT id FROM offers o WHERE o.branch_id=b.id ORDER BY id LIMIT 1) AS "offerId"
-    FROM branches b WHERE organization_id=$1 AND active ORDER BY name`,[row.id]);
+    FROM branches b CROSS JOIN discount_policy dp WHERE organization_id=$1 AND active ORDER BY name`,[row.id]);
   res.json({...row,branches:rows});
 });
 
@@ -154,15 +181,15 @@ brands.post('/partner/brands/:id/media',editor,async (req,res,next) => {
   const id = identifier();
   await db.query('INSERT INTO brand_media (id,organization_id,content_type,bytes) VALUES ($1,$2,$3,$4)',
     [id,req.params.id,type,req.body]);
-  res.status(201).json({id,type});
+  res.status(201).json(previewMedia([{id,type}])[0]);
 });
 
 brands.get('/brand-media/:id',async (req,res) => {
   const row = await one(db,`SELECT m.bytes,m.content_type FROM brand_media m JOIN organizations o ON o.id=m.organization_id
-    WHERE m.id::text=$1 AND o.active AND o.verified AND (m.id IN (o.avatar_id,o.cover_id)
+    WHERE m.id::text=$1 AND ($2 OR (o.active AND o.verified AND (m.id IN (o.avatar_id,o.cover_id)
       OR EXISTS (SELECT 1 FROM brand_posts p WHERE p.organization_id=o.id AND m.id=ANY(p.media) AND ${publishedPost})
       OR EXISTS (SELECT 1 FROM feed_promotions f WHERE f.organization_id=o.id
-        AND m.id=ANY(f.media) AND f.state='active' AND now()>=f.starts_at AND now()<f.ends_at))`,[req.params.id]);
+        AND m.id=ANY(f.media) AND f.state='active' AND now()>=f.starts_at AND now()<f.ends_at))))`,[req.params.id,permitsPreview(req.params.id,req.query.preview)]);
   requireThat(row,404,'media_not_found');
   const length = row.bytes.length;
   res.type(row.content_type).set('Accept-Ranges','bytes');
@@ -179,8 +206,9 @@ brands.get('/brand-media/:id',async (req,res) => {
 
 brands.get('/partner/brands/:id/posts',editor,async (req,res) => {
   await brandAccess(db,req.user,req.params.id,'editorial');
-  res.json((await db.query(`SELECT ${postFields} FROM brand_posts p JOIN organizations o ON o.id=p.organization_id
-    WHERE o.id=$1 AND p.state<>'deleted' ORDER BY p.created_at DESC LIMIT 100`,[req.params.id])).rows);
+  const {rows} = await db.query(`SELECT ${postFields} FROM brand_posts p JOIN organizations o ON o.id=p.organization_id
+    WHERE o.id=$1 AND p.state<>'deleted' ORDER BY p.created_at DESC LIMIT 100`,[req.params.id]);
+  res.json(rows.map(row=>({...row,media:previewMedia(row.media)})));
 });
 
 async function savePost(req,res) {

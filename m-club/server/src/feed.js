@@ -1,10 +1,10 @@
 import { Router } from 'express';
-import { auth, identifier } from './auth.js';
+import { auth, identifier, tokenHash } from './auth.js';
 import { db, transaction } from './db.js';
 import { integer, one, requireThat, slug, text } from './http.js';
 import { audit } from './management.js';
 import { brandAccess, brandBranch, isoDate, publishedPost } from './brand-access.js';
-import { mediaIds, postProjection } from './brands.js';
+import { mediaIds, postProjection, previewMedia } from './brands.js';
 import { visitLedger } from './visits.js';
 import { bankReady } from './kaspi/subscriptions.js';
 import { production } from './email-auth.js';
@@ -141,6 +141,15 @@ feed.post('/feed/ad-views/:id/click',viewer,async (req,res) => {
   requireThat(view,404,'ad_view_not_found');
   res.sendStatus(204);
 });
+feed.post('/feed/ad-views/:id/claim',client,async (req,res) => {
+  const guestToken = req.body?.guestToken;
+  requireThat(typeof guestToken==='string' && /^[A-Za-z0-9_-]{43}$/.test(guestToken),400,'invalid_session');
+  await db.query(`UPDATE feed_ad_views v SET account_id=$2 FROM sessions s JOIN accounts a ON a.id=s.account_id
+    WHERE v.id::text=$1 AND v.account_id=s.account_id AND s.token_hash=$3 AND s.expires_at>now()
+      AND a.role='guest' AND a.active AND v.clicked_at>=now()-interval '7 days'`,
+  [req.params.id,req.user.id,tokenHash(guestToken)]);
+  res.sendStatus(204);
+});
 feed.put('/feed/ad-views/:id/hide',viewer,async (req,res) => {
   const view = await one(db,'SELECT promotion_id FROM feed_ad_views WHERE id::text=$1 AND account_id=$2',[req.params.id,req.user.id]);
   requireThat(view,404,'ad_view_not_found');
@@ -209,7 +218,8 @@ feed.get('/partner/promotions/:id/preview',staff,async (req,res) => {
   const row = await one(db,'SELECT * FROM feed_promotions WHERE id::text=$1',[req.params.id]);
   requireThat(row,404,'campaign_not_found');
   await brandAccess(db,req.user,row.organization_id,'advertising');
-  res.json(await card(db,row));
+  const preview = await card(db,row);
+  res.json({...preview,media:previewMedia(preview.media)});
 });
 feed.patch('/partner/promotions/:id/state',staff,async (req,res) => {
   const target = req.body?.state;

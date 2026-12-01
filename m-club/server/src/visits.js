@@ -18,7 +18,7 @@ export const visitLedger = `SELECT q.id::text,'qr' AS kind,q.client_id AS accoun
   FROM shop_orders s WHERE s.booking_confirmed AND s.status='completed' AND s.completed_at IS NOT NULL`;
 
 visits.get('/me/brands/:id/visits',client,async (req,res) => {
-  res.json((await db.query(`SELECT v.id,v.kind,b.name AS branch,v.at,r.id AS "reviewId",r.rating,r.body
+  res.json((await db.query(`SELECT v.id,v.kind,b.id AS "branchId",b.name AS branch,v.at,r.id AS "reviewId",r.rating,r.body
     FROM (${visitLedger}) v JOIN branches b ON b.id=v.branch_id
     LEFT JOIN verified_reviews r ON r.source_kind=v.kind AND r.source_id=v.id
     WHERE v.account_id=$2 AND b.organization_id=$1 AND (NOT $3 OR v.commercial)

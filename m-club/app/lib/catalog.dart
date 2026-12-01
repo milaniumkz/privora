@@ -27,6 +27,7 @@ class Partner {
     required this.id,
     required this.cityId,
     this.branchId,
+    this.brandId,
     required this.name,
     required this.category,
     required this.description,
@@ -53,6 +54,7 @@ class Partner {
     id: json['id'] as String,
     cityId: json['cityId'] as String,
     branchId: json['branchId'] as String?,
+    brandId: json['brandId'] as String?,
     name: json['name'] as String,
     category: PartnerCategory.values.byName(json['category'] as String),
     description: json['description'] as String,
@@ -85,7 +87,7 @@ class Partner {
       phone,
       terms,
       restrictions;
-  final String? branchId;
+  final String? branchId, brandId;
   final PartnerCategory category;
   final int percent, minimum;
   final int? basePercent, clubPercent;
@@ -127,6 +129,8 @@ class ApiCatalog implements Catalog {
   final _storage = SharedPreferencesAsync();
   String? _clientToken;
   String? phone;
+  String? referralCode;
+  String? staffRole;
   bool get signedIn => _clientToken != null;
   static const _sessionKey = 'mclub.guest-token';
 
@@ -221,7 +225,11 @@ class ApiCatalog implements Catalog {
     final response = await _request(
       'POST',
       '/auth/whatsapp/verify',
-      body: {'challengeId': challengeId, 'code': code},
+      body: {
+        'challengeId': challengeId,
+        'code': code,
+        'referral': referralCode ?? Uri.base.queryParameters['ref'],
+      },
     );
     final account = jsonDecode(response.body) as Json;
     _clientToken = account['token'] as String;
@@ -239,6 +247,7 @@ class ApiCatalog implements Catalog {
     }
     _clientToken = null;
     phone = null;
+    staffRole = null;
   }
 
   Future<void> deleteAccount() async {
@@ -326,8 +335,9 @@ class ApiCatalog implements Catalog {
     );
     final data = _shopJson(response);
     if (data['token'] case final String token
-        when ['owner', 'admin'].contains(data['role'])) {
+        when ['owner', 'admin', 'cashier'].contains(data['role'])) {
       _clientToken = token;
+      staffRole = data['role'] as String;
     }
     return data;
   }
@@ -341,6 +351,49 @@ class ApiCatalog implements Catalog {
         : '/shop/branches/${Uri.encodeComponent(branch)}/items',
     token: seller ? _clientToken : null,
   );
+
+  Future<dynamic> social(
+    String path, {
+    String method = 'GET',
+    Json? body,
+    bool authenticated = true,
+  }) async {
+    Future<http.Response> call(String? token) =>
+        _request(method, path, token: token, body: body);
+    final response = authenticated ? await _asViewer(call) : await call(null);
+    return response.statusCode == 204
+        ? null
+        : jsonDecode(utf8.decode(response.bodyBytes));
+  }
+
+  Future<void> claimGuestAd(String view) async {
+    final token = await _storage.getString(_sessionKey);
+    if (!signedIn || token == null) return;
+    await social(
+      '/feed/ad-views/${Uri.encodeComponent(view)}/claim',
+      method: 'POST',
+      body: {'guestToken': token},
+    );
+  }
+
+  Future<Json> uploadBrandMedia(
+    String brand,
+    Uint8List bytes,
+    String type, {
+    bool advertising = false,
+  }) async => _shopJson(
+    await _request(
+      'POST',
+      '/partner/brands/${Uri.encodeComponent(brand)}/media${advertising ? '?purpose=advertising' : ''}',
+      token: _clientToken,
+      bytes: bytes,
+      mediaType: type,
+    ),
+  );
+
+  Uri brandMedia(Object id, {String? preview}) => Uri.parse(
+    '$baseUrl/v1/brand-media/${Uri.encodeComponent(id.toString())}',
+  ).replace(queryParameters: preview == null ? null : {'preview': preview});
 
   Future<Json> branchDiscount(
     String branch, {

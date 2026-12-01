@@ -7,7 +7,7 @@ import { auth, identifier, tokenHash } from './auth.js';
 import { db, transaction } from './db.js';
 import { integer, one, requireThat, text } from './http.js';
 import { audit, branchAccess } from './management.js';
-import { liveDiscount, quoteToken, simpleDiscount } from './discounts.js';
+import { liveDiscount, lockLoyalty, quoteToken, simpleDiscount } from './discounts.js';
 import { checkCashierAction, nextReceiptStatus, priceReceipt } from './rules.js';
 
 export const redemptions = Router();
@@ -39,14 +39,16 @@ const requireCheckout = async (_req,_res,next) => {
 };
 const attempts = rateLimit({windowMs:60_000,limit:40,message:{error:'too_many_requests'}});
 const summary = row => ({id:row.id,status:row.status,amount:row.amount,discount:row.discount,total:row.amount-row.discount,
-  ...(row.commercial ? {percent:row.applied_percent,discountKind:row.discount_kind,
+  ...(row.commercial ? {percent:row.applied_basis_points == null ? row.applied_percent : row.applied_basis_points/100,
+    discountKind:row.discount_kind,tier:row.loyalty_tier,
     ...(row.status === 'reserved' ? {quoteToken:quoteToken(row)} : {})} : {})});
 
 async function currentQuote(c,row,clientId) {
   if (!row.commercial || row.status === 'confirmed') return row;
   const pricing = await liveDiscount(c,row.branch_id,row.checkout_offer_id,clientId);
-  return {...row,applied_percent:pricing.percent,discount_kind:pricing.kind,
-    discount:simpleDiscount(row.amount,pricing.percent),version_id:pricing.versionId};
+  return {...row,applied_percent:pricing.points%100===0 ? pricing.points/100 : null,
+    applied_basis_points:pricing.points,discount_kind:pricing.kind,loyalty_tier:pricing.tier,
+    discount:simpleDiscount(row.amount,pricing.points),version_id:pricing.versionId};
 }
 const valid = row => row && row.expires_at.getTime() > Date.now();
 
@@ -77,16 +79,20 @@ redemptions.post(['/partner/branches/:branch/demo-challenges','/partner/branches
     let price;
     let versionId;
     let percent = null;
+    let points = null;
     let kind = null;
+    let tier = null;
     if (req.commercial) {
       if (selected) {
         requireThat(await one(c,'SELECT id FROM offers WHERE id=$1 AND branch_id=$2',[selected,branch.id]),404,'offer_not_found');
       }
       const pricing = await liveDiscount(c,branch.id,selected);
       const value = integer(amount,1,100_000_000);
-      price = {amount:value,discount:simpleDiscount(value,pricing.percent)};
+      price = {amount:value,discount:simpleDiscount(value,pricing.points)};
       versionId = pricing.versionId;
-      percent = pricing.percent;
+      points = pricing.points;
+      percent = points%100===0 ? points/100 : null;
+      tier = pricing.tier;
       kind = pricing.kind;
     } else {
       const offer = await one(c,`SELECT v.id,v.percent,v.minimum,v.maximum_discount FROM offer_versions v
@@ -110,9 +116,9 @@ redemptions.post(['/partner/branches/:branch/demo-challenges','/partner/branches
     }
     await c.query(`UPDATE challenges SET status='expired' WHERE branch_id=$1 AND receipt=$2
       AND status IN ('issued','reserved') AND expires_at<=clock_timestamp()`,[branch.id,ref]);
-    return one(c,`INSERT INTO challenges (id,code_hash,branch_id,version_id,cashier_id,receipt,amount,discount,commercial,checkout_offer_id,applied_percent,discount_kind)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
-      [id,tokenHash(generatedCode),branch.id,versionId,req.user.id,ref,value,discount,req.commercial,selected,percent,kind]);
+    return one(c,`INSERT INTO challenges (id,code_hash,branch_id,version_id,cashier_id,receipt,amount,discount,commercial,checkout_offer_id,applied_percent,discount_kind,applied_basis_points,loyalty_tier)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *`,
+      [id,tokenHash(generatedCode),branch.id,versionId,req.user.id,ref,value,discount,req.commercial,selected,percent,kind,points,tier]);
   });
   const code = row.id === id ? generatedCode : commercialCode(row.id);
   const payload = { ...summary(row), code, expiresAt:row.expires_at };
@@ -160,8 +166,8 @@ redemptions.post(['/redemptions/demo/reserve','/redemptions/reserve'], channel, 
     if (challenge.status !== 'issued') return challenge;
     if (!challenge.commercial) await checkCapacity(c, challenge, req.user.id);
     return one(c,`UPDATE challenges SET status='reserved',client_id=$2,expires_at=now()+interval '120 seconds',
-      discount=$3,applied_percent=$4,discount_kind=$5,version_id=$6 WHERE id=$1 RETURNING *`,
-      [challenge.id,req.user.id,challenge.discount,challenge.applied_percent,challenge.discount_kind,challenge.version_id]);
+      discount=$3,applied_percent=$4,discount_kind=$5,version_id=$6,applied_basis_points=$7,loyalty_tier=$8 WHERE id=$1 RETURNING *`,
+      [challenge.id,req.user.id,challenge.discount,challenge.applied_percent,challenge.discount_kind,challenge.version_id,challenge.applied_basis_points,challenge.loyalty_tier]);
   });
   res.json(summary(row));
 });
@@ -196,6 +202,7 @@ redemptions.post(['/partner/demo-challenges/:id/:action','/partner/qr-challenges
     await branchAccess(c,req.user,row.branch_id);
     const target = nextReceiptStatus(action, row.status, !valid(row));
     if (row.status === target) return row;
+    if (row.commercial && row.client_id && ['confirm','reverse'].includes(action)) await lockLoyalty(c,row.client_id);
     let calculation = row;
     if (action === 'confirm') {
       if (row.commercial) {
@@ -208,9 +215,9 @@ redemptions.post(['/partner/demo-challenges/:id/:action','/partner/qr-challenges
       }
       requireThat(valid(row),410,'challenge_expired');
     }
-    const updated = await one(c,`UPDATE challenges SET status=$2,discount=$3,applied_percent=$4,discount_kind=$5,version_id=$6,
+    const updated = await one(c,`UPDATE challenges SET status=$2,discount=$3,applied_percent=$4,discount_kind=$5,version_id=$6,applied_basis_points=$7,loyalty_tier=$8,
       confirmed_at=CASE WHEN $2='confirmed' THEN now() ELSE confirmed_at END WHERE id=$1 RETURNING *`,
-      [row.id,target,calculation.discount,calculation.applied_percent,calculation.discount_kind,calculation.version_id]);
+      [row.id,target,calculation.discount,calculation.applied_percent,calculation.discount_kind,calculation.version_id,calculation.applied_basis_points,calculation.loyalty_tier]);
     await audit(c,req.user,'redemption.' + target,row.id,action === 'reverse' ? text(req.body?.reason) : null);
     return updated;
   });

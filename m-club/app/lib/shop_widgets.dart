@@ -29,6 +29,36 @@ String bookingLabel(DateTime utc) {
   return '${two(time.day)}.${two(time.month)}.${time.year} · ${two(time.hour)}:${two(time.minute)} (UTC+5)';
 }
 
+Future<DateTime?> chooseVenueTime(
+  BuildContext context,
+  String title, {
+  int maxDays = 365,
+}) async {
+  final local = DateTime.now().toUtc().add(const Duration(hours: 5));
+  final today = DateTime(local.year, local.month, local.day);
+  final day = await showDatePicker(
+    context: context,
+    initialDate: today,
+    firstDate: today,
+    lastDate: today.add(Duration(days: maxDays)),
+    helpText: title,
+  );
+  if (day == null || !context.mounted) return null;
+  final time = await showTimePicker(
+    context: context,
+    initialTime: const TimeOfDay(hour: 12, minute: 0),
+    helpText: 'Время (UTC+5)',
+  );
+  if (time == null) return null;
+  return DateTime.utc(
+    day.year,
+    day.month,
+    day.day,
+    time.hour,
+    time.minute,
+  ).subtract(const Duration(hours: 5));
+}
+
 String orderPrice(Json order) => order['price'] == 0
     ? 'Без предоплаты'
     : '${order['price']} ₸ · ${shopBank(order['bank'])}';
@@ -193,9 +223,19 @@ class _PartnerShopState extends State<PartnerShop> {
 }
 
 class InvoiceRequest extends StatefulWidget {
-  const InvoiceRequest({super.key, required this.api, required this.item});
+  const InvoiceRequest({
+    super.key,
+    required this.api,
+    required this.item,
+    this.bookingAt,
+    this.requestId,
+    this.partySize,
+  });
   final ApiCatalog api;
   final Json item;
+  final DateTime? bookingAt;
+  final String? requestId;
+  final int? partySize;
 
   @override
   State<InvoiceRequest> createState() => _InvoiceRequestState();
@@ -203,44 +243,22 @@ class InvoiceRequest extends StatefulWidget {
 
 class _InvoiceRequestState extends State<InvoiceRequest> {
   late final _phone = TextEditingController(text: widget.api.phone);
-  final _id = newShopOrderId();
+  late final _id = widget.requestId ?? newShopOrderId();
   String _bank = 'kaspi';
   bool _busy = false;
   String? _error;
   Json? _submitted;
-  DateTime? _booking;
+  late DateTime? _booking = widget.bookingAt;
   bool get _bookable => widget.item['bookingMinutes'] != null;
   bool get _hasPayment => widget.item['price'] != 0;
 
   Future<void> _pickBooking() async {
-    final now = DateTime.now().toUtc().add(_venueOffset);
-    final today = DateTime(now.year, now.month, now.day);
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: today,
-      firstDate: today,
-      lastDate: today.add(const Duration(days: 89)),
-      helpText: 'Дата бронирования',
+    final utc = await chooseVenueTime(
+      context,
+      'Дата и время бронирования',
+      maxDays: 89,
     );
-    if (!mounted || picked == null) return;
-    final time = await showTimePicker(
-      context: context,
-      initialTime: const TimeOfDay(hour: 12, minute: 0),
-      helpText: 'Время заведения (UTC+5)',
-      builder: (context, child) => MediaQuery(
-        data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
-        child: child!,
-      ),
-    );
-    if (!mounted || time == null) return;
-    final utc = DateTime.utc(
-      picked.year,
-      picked.month,
-      picked.day,
-      time.hour,
-      time.minute,
-    ).subtract(_venueOffset);
-    setState(() => _booking = utc);
+    if (mounted && utc != null) setState(() => _booking = utc);
   }
 
   Future<void> _submit() async {
@@ -265,6 +283,7 @@ class _InvoiceRequestState extends State<InvoiceRequest> {
           'price': widget.item['price'],
           'bank': _hasPayment ? _bank : null,
           'bookingAt': _booking?.toIso8601String(),
+          if (widget.partySize != null) 'partySize': widget.partySize,
           'phone': phone,
         },
       );
@@ -297,11 +316,14 @@ class _InvoiceRequestState extends State<InvoiceRequest> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(widget.item['title'] as String),
+          if (widget.partySize != null) Text('Гостей: ${widget.partySize}'),
           Text(_hasPayment ? '${widget.item['price']} ₸' : 'Без предоплаты'),
           const SizedBox(height: 12),
           if (_bookable)
             OutlinedButton.icon(
-              onPressed: _busy || _submitted != null ? null : _pickBooking,
+              onPressed: _busy || _submitted != null || widget.bookingAt != null
+                  ? null
+                  : _pickBooking,
               icon: const Icon(Icons.calendar_month_outlined),
               label: Text(
                 _booking == null ? 'Дата и время' : bookingLabel(_booking!),
@@ -659,6 +681,30 @@ class _ShopChatState extends State<ShopChat> {
     });
   }
 
+  Future<void> _requestReschedule() async {
+    final time = await chooseVenueTime(
+      context,
+      'Предложить новое время',
+      maxDays: 89,
+    );
+    if (time == null || !mounted) return;
+    await _perform(() async {
+      await widget.api.social(
+        '/shop/orders/$_id/reschedule',
+        method: 'PUT',
+        body: {'startsAt': time.toIso8601String()},
+      );
+    });
+  }
+
+  Future<void> _respondToReschedule(bool approve) => _perform(() async {
+    await widget.api.social(
+      '/shop/orders/$_id/reschedule',
+      method: 'POST',
+      body: {'approve': approve},
+    );
+  });
+
   Future<void> _change(String status, String question) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -696,6 +742,9 @@ class _ShopChatState extends State<ShopChat> {
   Widget build(BuildContext context) {
     final closed = ['cancelled', 'completed'].contains(_status);
     final booking = DateTime.tryParse(_order['bookingAt'] as String? ?? '');
+    final reschedule = DateTime.tryParse(
+      _order['rescheduleAt'] as String? ?? '',
+    );
     final bookingConfirmed = _order['bookingConfirmed'] == true;
     final awaitingBooking =
         booking != null && !bookingConfirmed && _status == 'requested';
@@ -726,6 +775,34 @@ class _ShopChatState extends State<ShopChat> {
                   if (booking != null)
                     Text(
                       '${bookingConfirmed ? 'Бронь подтверждена' : 'Запрошенное время'} · ${bookingLabel(booking)}',
+                    ),
+                  if (booking != null && _order['partySize'] != null)
+                    Text('Гостей: ${_order['partySize']}'),
+                  if (!closed && reschedule != null)
+                    Text(
+                      'Предложено новое время · ${bookingLabel(reschedule)}',
+                    ),
+                  if (!closed && booking != null && !widget.seller)
+                    TextButton(
+                      onPressed: _sending ? null : _requestReschedule,
+                      child: const Text('Попросить перенос'),
+                    ),
+                  if (!closed && reschedule != null && widget.seller)
+                    Wrap(
+                      children: [
+                        TextButton(
+                          onPressed: _sending
+                              ? null
+                              : () => _respondToReschedule(true),
+                          child: const Text('Подтвердить перенос'),
+                        ),
+                        TextButton(
+                          onPressed: _sending
+                              ? null
+                              : () => _respondToReschedule(false),
+                          child: const Text('Отклонить перенос'),
+                        ),
+                      ],
                     ),
                   if (_order['phone'] case final String phone)
                     SelectableText(phone),

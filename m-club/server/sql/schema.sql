@@ -524,3 +524,56 @@ CREATE TABLE IF NOT EXISTS membership_gifts (
   actor_id uuid NOT NULL REFERENCES accounts,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE shop_orders ADD COLUMN IF NOT EXISTS party_size integer NOT NULL DEFAULT 1 CHECK (party_size BETWEEN 1 AND 50);
+
+CREATE TABLE IF NOT EXISTS guide_periods (
+  id uuid PRIMARY KEY,
+  title text NOT NULL,
+  starts_at timestamptz NOT NULL,
+  ends_at timestamptz NOT NULL,
+  target_posts integer NOT NULL CHECK (target_posts BETWEEN 3 AND 30),
+  min_visits integer NOT NULL CHECK (min_visits>=2 AND min_visits<=target_posts),
+  engagement integer NOT NULL CHECK (engagement>=0),
+  winners_limit integer NOT NULL CHECK (winners_limit>0),
+  CHECK (ends_at>starts_at)
+);
+CREATE TABLE IF NOT EXISTS guide_entries (
+  id uuid PRIMARY KEY,
+  period_id uuid NOT NULL REFERENCES guide_periods,
+  account_id uuid NOT NULL REFERENCES accounts,
+  brand_id text NOT NULL REFERENCES organizations,
+  branch_id text NOT NULL REFERENCES branches,
+  body text NOT NULL,
+  visit_kind text,
+  visit_id text,
+  state text NOT NULL DEFAULT 'pending' CHECK (state IN ('pending','approved','rejected','deleted')),
+  reason text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (period_id,account_id,brand_id)
+);
+CREATE TABLE IF NOT EXISTS guide_reactions (
+  entry_id uuid NOT NULL REFERENCES guide_entries,
+  account_id uuid NOT NULL REFERENCES accounts,
+  action text NOT NULL CHECK (action IN ('save','plan')),
+  PRIMARY KEY (entry_id,account_id,action)
+);
+CREATE TABLE IF NOT EXISTS guide_winners (
+  period_id uuid NOT NULL REFERENCES guide_periods,
+  account_id uuid NOT NULL REFERENCES accounts,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (period_id,account_id)
+);
+
+ALTER TABLE challenges ADD COLUMN IF NOT EXISTS applied_basis_points integer
+  CHECK (applied_basis_points BETWEEN 1 AND 10000);
+ALTER TABLE challenges ADD COLUMN IF NOT EXISTS loyalty_tier text
+  CHECK (loyalty_tier IN ('start','plus','premium','vip'));
+
+ALTER TABLE challenges DROP CONSTRAINT IF EXISTS challenges_discount_kind_check;
+ALTER TABLE challenges ADD CONSTRAINT challenges_discount_kind_check CHECK (discount_kind IN ('base','loyalty','club'));
+CREATE INDEX IF NOT EXISTS challenges_loyalty_total ON challenges (client_id)
+  WHERE status='confirmed' AND commercial;
+ALTER TABLE shop_orders ADD COLUMN IF NOT EXISTS reschedule_at timestamptz;
+CREATE UNIQUE INDEX IF NOT EXISTS feed_promotions_manual_payment
+  ON feed_promotions (payment_reference) WHERE manual_paid_at IS NOT NULL;

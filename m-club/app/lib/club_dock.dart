@@ -8,6 +8,7 @@ enum ClubTab {
   map('Места', LucideIcons.compass),
   qr('Сканер', LucideIcons.scanLine),
   saved('Избранное', LucideIcons.bookmark),
+  feed('Лента', LucideIcons.newspaper),
   profile('Профиль', LucideIcons.userRound);
 
   const ClubTab(this.label, this.icon);
@@ -16,9 +17,15 @@ enum ClubTab {
 }
 
 class ClubDock extends StatelessWidget {
-  const ClubDock({super.key, required this.selected, required this.onSelect});
+  const ClubDock({
+    super.key,
+    required this.selected,
+    required this.onSelect,
+    this.social = false,
+  });
 
   final ClubTab selected;
+  final bool social;
   final ValueChanged<ClubTab> onSelect;
 
   @override
@@ -51,7 +58,13 @@ class ClubDock extends StatelessWidget {
             label: 'Нижнее меню',
             child: Row(
               children: [
-                for (final tab in ClubTab.values)
+                for (final tab in [
+                  ClubTab.home,
+                  ClubTab.map,
+                  ClubTab.qr,
+                  social ? ClubTab.feed : ClubTab.saved,
+                  ClubTab.profile,
+                ])
                   Expanded(
                     child: _DockButton(
                       tab: tab,

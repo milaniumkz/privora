@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHmac, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
@@ -184,11 +185,11 @@ test('branch scopes, offer moderation, test checkout, reports and reversal', asy
     const {quoteToken} = await api(`/partner/qr-challenges/${real.id}/quote`,{token:cashier});
     const confirmed = await api(`/partner/qr-challenges/${real.id}/confirm`,{method:'POST',token:cashier,body:{quoteToken}});
     assert.equal(confirmed.status,'confirmed');
-    assert.equal(confirmed.discount,1800);
+    assert.equal(confirmed.discount,900);
     const overCapacity = await api(`/partner/branches/${branchId}/qr-challenges`,{
       method:'POST',token:cashier,body:{offerId,receipt:unique + '-over',amount:12000},status:201});
     const renewed = await api('/redemptions/reserve',{method:'POST',token:member,body:{code:overCapacity.code}});
-    assert.equal(renewed.percent,15);
+    assert.equal(renewed.percent,7.5);
   } finally {
     delete process.env.MCLUB_REAL_REDEMPTIONS;
   }
@@ -425,7 +426,7 @@ test('Kaspi cashier joins, a single link opens, and only a bound bank operation 
       const quote = await api('/partner/qr-challenges/' + ticket.id + '/quote',{token:operator});
       const receipt = await api('/partner/qr-challenges/' + ticket.id + '/confirm',
         {method:'POST',token:operator,body:{quoteToken:quote.quoteToken}});
-      assert.equal(receipt.discount,225);
+      assert.equal(receipt.discount,112);
       assert.equal((await api('/me/redemptions',{token:member}))[0].status,'confirmed');
     } finally {
       delete process.env.MCLUB_REAL_REDEMPTIONS;
@@ -470,7 +471,7 @@ test('Kaspi cashier joins, a single link opens, and only a bound bank operation 
     }
     const report = await api('/ad-campaigns/'+campaign.id+'/report',{token:admin});
     assert.equal(report.redemptions,1);
-    assert.equal(report.savings,'150');
+    assert.equal(report.savings,'75');
     assert.equal(report.views,1);
     assert.equal(report.clicks,1);
     assert.equal(report.ctr,100);
@@ -480,7 +481,7 @@ test('Kaspi cashier joins, a single link opens, and only a bound bank operation 
     await status('active',204);
     assert((await api('/ads?city=almaty')).some(ad=>ad.id===campaign.id));
     const csv = await fetch(base+'/v1/ad-campaigns/'+campaign.id+'/report?format=csv',{headers:{Authorization:'Bearer '+admin}});
-    assert.match(await csv.text(),/date,views,clicks,redemptions,savings\n\d{4}-\d{2}-\d{2},1,1,1,150/);
+    assert.match(await csv.text(),/date,views,clicks,redemptions,savings\n\d{4}-\d{2}-\d{2},1,1,1,75/);
     assert.equal((await api('/me/entitlement',{token:admin})).active,false);
     const another = (await api('/auth/register',{method:'POST',body:{email:email('kaspi-unknown'),password},status:201})).token;
     base = 'http://127.0.0.1:' + service.address().port;
@@ -573,6 +574,14 @@ test('bookable services support free appointments and reject simultaneous overla
   assert.equal((await api('/shop/orders/'+winner.id,{token:buyer})).status,'confirmed');
   await api('/shop/orders/'+winner.id+'/status',{method:'PATCH',token:buyer,body:{status:'cancelled'}});
   assert.equal((await confirm(loser)).status,200);
+  const moved='/shop/orders/'+loser.id+'/reschedule';
+  const nextTime=new Date(Date.now()+172800000).toISOString();
+  const pending=await api(moved,{method:'PUT',token:buyer,body:{startsAt:nextTime}});
+  assert.equal(pending.bookingAt,bookingAt);
+  assert.equal(pending.rescheduleAt,nextTime);
+  const accepted=await api(moved,{method:'POST',token:admin,body:{approve:true}});
+  assert.equal(accepted.bookingAt,nextTime);
+  assert.equal(accepted.rescheduleAt,null);
 });
 
 test('QR uses base, paid and gifted discounts, refreshes stale quotes and preserves history', async () => {
@@ -622,8 +631,8 @@ test('QR uses base, paid and gifted discounts, refreshes stale quotes and preser
       Array(2).fill({...original.quote,status:'confirmed',quoteToken:undefined}).map(({quoteToken,...rest})=>rest));
     for (const member of [paid,gifted]) {
       const entry = await start(member);
-      assert.equal(entry.quote.total,8500);
-      assert.equal((await confirm(entry)).percent,15);
+      assert.equal(entry.quote.total,9250);
+      assert.equal((await confirm(entry)).percent,7.5);
     }
     await db.query("UPDATE entitlements SET expires_at=now()-interval '1 second' WHERE account_id=$1",[gifted.id]);
     const expired = await start(gifted);
@@ -636,7 +645,7 @@ test('QR uses base, paid and gifted discounts, refreshes stale quotes and preser
     assert.equal((await confirm(unconfirmed,{quoteToken:stale.quote.quoteToken})).total,9800);
     const newReceipt = await start(free);
     assert.equal(newReceipt.quote.total,9800);
-    assert.equal((await start(paid)).quote.total,8500);
+    assert.equal((await start(paid)).quote.total,9250);
     const history = await api('/me/redemptions',{token:free.token});
     assert(history.some(row=>row.id===original.quote.id && row.total===9900 && row.percent===1));
     assert(history.some(row=>row.id===unconfirmed.quote.id && row.total===9800 && row.percent===2));
@@ -645,7 +654,7 @@ test('QR uses base, paid and gifted discounts, refreshes stale quotes and preser
     assert.equal(change.newPercent,2);
     assert.equal(change.actorId,(await api('/me',{token:admin})).id);
     assert.equal((await api(branchPath,{method:'PUT',token:owner,body:{clubPercent:1}})).warning,true);
-    assert.equal((await start(paid)).quote.total,9900);
+    assert.equal((await start(paid)).quote.total,9800);
     assert.equal((await api('/admin/branch-discounts',{token:admin})).find(row=>row.id===branch).warning,true);
     await api(branchPath,{method:'PUT',token:owner,body:{clubPercent:null}});
     assert.equal((await start(paid)).quote.total,9800);
@@ -653,4 +662,247 @@ test('QR uses base, paid and gifted discounts, refreshes stale quotes and preser
   } finally {
     delete process.env.MCLUB_REAL_REDEMPTIONS;
   }
+});
+
+test('brand video, personalization, ad attribution and branch/editor authority',async () => {
+  const branch='forma-center',brand='forma';
+  const staff = async (name,role,branchId) => {
+    const id=identifier();
+    await db.query('INSERT INTO accounts (id,email,password_hash,role) VALUES ($1,$2,$3,$4)',[id,email(name),await passwordHash(password),role]);
+    if(branchId) await db.query('INSERT INTO memberships VALUES ($1,$2)',[id,branchId]);
+    return {id,token:await session(db,id)};
+  };
+  const owner=await staff('feed-owner','owner',branch);
+  const editor=await staff('feed-editor','cashier',branch);
+  const outsider=await staff('feed-outsider','cashier','line-bostandyk');
+  const viewer=await staff('feed-viewer','client');
+  const without=await staff('feed-private','client');
+  const root='/partner/brands/'+brand;
+  const video=execFileSync('ffmpeg',['-v','error','-f','lavfi','-i','color=green:size=64x64:rate=2',
+    '-t','1','-c:v','libx264','-pix_fmt','yuv420p','-movflags','frag_keyframe+empty_moov','-f','mp4','pipe:1']);
+  const upload=await fetch(base+'/v1'+root+'/media',{method:'POST',
+    headers:{Authorization:'Bearer '+owner.token,'Content-Type':'video/mp4'},body:video});
+  assert.equal(upload.status,201,await upload.clone().text());
+  const media=await upload.json();
+  assert.equal((await fetch(base+'/v1/brand-media/'+media.id)).status,404);
+  assert.equal((await fetch(base+'/v1/brand-media/'+media.id+'?preview='+media.preview)).status,200);
+  assert.equal((await api('/brands/'+brand)).branches[0].id,branch);
+  const draft={body:'Видео кафе',branchId:branch,media:[media.id],state:'draft',pinned:false};
+  await api(root+'/posts',{method:'POST',token:outsider.token,body:draft,status:404});
+  await api(root+'/staff/'+editor.id,{method:'PUT',token:owner.token,body:{editorial:true,advertising:false},status:204});
+  const post=await api(root+'/posts',{method:'POST',token:editor.token,body:draft});
+  assert(!(await api('/brands/'+brand+'/posts')).some(row=>row.id===post.id));
+  await api(root+'/posts/'+post.id,{method:'PUT',token:editor.token,body:{...draft,state:'published'}});
+  const loaded=await fetch(base+'/v1/brand-media/'+media.id,{headers:{Range:'bytes=0-15'}});
+  assert.equal(loaded.status,206);
+  assert.equal((await loaded.arrayBuffer()).byteLength,16);
+  await api('/me/brands/'+brand+'/follow',{method:'PUT',token:viewer.token,body:{following:true},status:204});
+  const feed = (actor,mode='city')=>api('/feed',{method:'POST',token:actor.token,body:{city:'almaty',mode}});
+  assert((await feed(viewer,'following')).some(row=>row.id===post.id && row.media[0].type==='video/mp4'));
+  const service=await api('/partner/branches/'+branch+'/shop/items',{method:'POST',token:owner.token,status:201,
+    body:{title:'Бронь столика для теста',description:'Час',active:true,price:0,kind:'service',bookingMinutes:30}});
+  const settings={postId:post.id,branchId:branch,cityId:'almaty',objective:'booking',bookingItemId:service.id,
+    interests:['coffee'],startsAt:new Date(Date.now()-60000).toISOString(),endsAt:new Date(Date.now()+86400000).toISOString(),
+    dailyBudget:1,totalBudget:1};
+  await api(root+'/promotions',{method:'POST',token:editor.token,body:settings,status:404});
+  const promotion=await api(root+'/promotions',{method:'POST',token:owner.token,body:settings,status:201});
+  const path='/partner/promotions/'+promotion.id;
+  const adm='/admin/feed-promotions/'+promotion.id;
+  const prefs=(actor,personalization,interests)=>api('/me/feed/preferences',{method:'PUT',token:actor.token,
+    body:{city:'almaty',personalization,interests},status:204});
+  await prefs(viewer,true,['coffee']);
+  await prefs(without,false,['coffee']);
+  await api('/me/brands/'+brand+'/follow',{method:'PUT',token:without.token,body:{following:true},status:204});
+  await api(path+'/state',{method:'PATCH',token:owner.token,body:{state:'active'},status:409});
+  await api(path+'/state',{method:'PATCH',token:owner.token,body:{state:'submitted'}});
+  await api(adm+'/moderate',{method:'PATCH',token:admin,body:{approved:true,reason:'Проверка'},status:204});
+  await api(path+'/state',{method:'PATCH',token:owner.token,body:{state:'active'},status:409});
+  await api(adm+'/manual-payment',{method:'POST',token:admin,body:{reference:'test-receipt'},status:204});
+  await api(path+'/state',{method:'PATCH',token:owner.token,body:{state:'active'}});
+  await api(path+'/state',{method:'PATCH',token:owner.token,body:{state:'paused'}});
+  assert(!(await feed(viewer)).some(row=>row.sponsored));
+  await api(path+'/state',{method:'PATCH',token:owner.token,body:{state:'active'}});
+  assert(!(await feed(without)).some(row=>row.sponsored));
+  const ad=(await feed(viewer)).find(row=>row.sponsored);
+  assert.equal(ad.id,promotion.id);
+  assert.equal(ad.why,'Город и интересы');
+  assert(!(await feed(viewer)).some(row=>row.sponsored));
+  await api('/feed/ad-views/'+ad.viewId+'/click',{method:'POST',token:viewer.token,status:204});
+  await api('/me/brands/'+brand+'/review',{method:'PUT',token:viewer.token,body:{visitId:randomUUID(),kind:'booking',rating:1,body:'Рано'},status:403});
+  const booking=await api('/me/shop/orders',{method:'POST',token:viewer.token,status:201,
+    body:{id:randomUUID(),itemId:service.id,price:0,phone:'+77010000000',bookingAt:new Date(Date.now()+86400000).toISOString()}});
+  await api('/shop/orders/'+booking.id+'/confirm-booking',{method:'POST',token:owner.token});
+  const report=()=>api(path+'/report',{token:owner.token});
+  assert.equal((await report()).bookings,1);
+  assert.equal((await report()).visits,0);
+  await api('/shop/orders/'+booking.id+'/status',{method:'PATCH',token:owner.token,body:{status:'completed'},status:409});
+  await db.query("UPDATE shop_orders SET booking_at=now()-interval '1 minute' WHERE id=$1",[booking.id]);
+  await api('/shop/orders/'+booking.id+'/status',{method:'PATCH',token:owner.token,body:{status:'completed'}});
+  assert.deepEqual(await report(),{paidViews:1,clicks:1,spend:1,organicViews:2,bookings:1,visits:1});
+  await api('/me/brands/'+brand+'/review',{method:'PUT',token:viewer.token,body:{visitId:booking.id,kind:'booking',rating:1,body:'Честная оценка'},status:204});
+  const [review]=await api('/brands/'+brand+'/reviews');
+  await api(root+'/reviews/'+review.id+'/reply',{method:'PUT',token:editor.token,body:{body:'Спасибо за отзыв'},status:204});
+  await api('/admin/verified-reviews/'+review.id,{method:'PATCH',token:owner.token,body:{hide:true,reason:'Недоступно'},status:403});
+  assert.equal((await api('/brands/'+brand+'/reviews'))[0].rating,1);
+  const broad=await api(root+'/promotions',{method:'POST',token:owner.token,body:{...settings,interests:[]},status:201});
+  await db.query("UPDATE feed_promotions SET state='active',manual_paid_at=now(),starts_at=now()-interval '2 days',ends_at=now()-interval '1 day' WHERE id=$1",[broad.id]);
+  assert(!(await feed(without)).some(row=>row.sponsored));
+  await db.query("UPDATE feed_promotions SET ends_at=now()+interval '1 day' WHERE id=$1",[broad.id]);
+  const local=(await feed(without)).find(row=>row.sponsored);
+  assert.equal(local.why,'Город, указанный в приложении');
+});
+
+test('actual QR spending unlocks each tier; VIP caps, membership and reversals preserve charge history',async () => {
+  const branch='forma-center';
+  const {rows:[cashier]}=await db.query("SELECT id FROM accounts WHERE email=$1",[email('discount-cashier')]);
+  const {rows:[owner]}=await db.query("SELECT id FROM accounts WHERE email=$1",[email('discount-owner')]);
+  const cash=await session(db,cashier.id);
+  const own=await session(db,owner.id);
+  const buyer=identifier();
+  await db.query("INSERT INTO accounts (id,phone,role) VALUES ($1,'+77010000995','client')",[buyer]);
+  const token=await session(db,buyer);
+  await api('/admin/discount-policy',{method:'PUT',token:admin,body:{basePercent:1,reason:'Loyalty test setup'}});
+  await api('/partner/branches/'+branch+'/discount',{method:'PUT',token:own,body:{clubPercent:15}});
+  const progress=()=>api('/me/loyalty',{token});
+  const price=async amount=>{
+    const issued=await api('/partner/branches/'+branch+'/qr-challenges',{method:'POST',token:cash,
+      body:{receipt:randomUUID(),amount},status:201});
+    return api('/redemptions/reserve',{method:'POST',token,body:{code:issued.code}});
+  };
+  const pay=quote=>api('/partner/qr-challenges/'+quote.id+'/confirm',{method:'POST',token:cash,body:{quoteToken:quote.quoteToken}});
+  process.env.MCLUB_REAL_REDEMPTIONS='1';
+  try {
+    assert.equal((await progress()).tier.id,'start');
+    const first=await price(30000);
+    assert.equal(first.percent,1);
+    assert.equal((await progress()).spent,0);
+    await pay(first);
+    assert.equal((await progress()).tier.id,'plus');
+    const second=await price(80000);
+    assert.equal(second.percent,3);
+    await pay(second);
+    assert.equal((await progress()).tier.id,'premium');
+    const third=await price(160000);
+    assert.equal(third.percent,4.5);
+    await pay(third);
+    assert.equal((await progress()).tier.id,'vip');
+    const vip=await price(10000);
+    assert.equal(vip.percent,6);
+    assert.equal(vip.total,9400);
+    await api('/admin/membership-gifts/'+buyer,{method:'PUT',token:admin,body:{reference:'loyalty-'+unique,reason:'Loyalty gift'}});
+    const update=await api('/partner/qr-challenges/'+vip.id+'/confirm',{method:'POST',token:cash,
+      body:{quoteToken:vip.quoteToken},status:409});
+    assert.equal(update.quote.percent,15);
+    assert.equal((await pay(update.quote)).total,8500);
+    await db.query("UPDATE entitlements SET expires_at=now()-interval '1 second' WHERE account_id=$1",[buyer]);
+    assert.equal((await price(10000)).percent,6);
+    await api('/partner/qr-challenges/'+third.id+'/reverse',{method:'POST',token:own,body:{reason:'Test reversal'}});
+    assert.equal((await progress()).tier.id,'premium');
+    const next=await price(10000);
+    assert.equal(next.percent,4.5);
+    const historical=(await api('/me/redemptions',{token})).find(row=>row.id===vip.id);
+    assert.equal(historical.percent,15);
+    assert.equal(historical.total,8500);
+  }finally{delete process.env.MCLUB_REAL_REDEMPTIONS;}
+});
+
+test('referral rewards the tenth verified phone once and rejects self-registration',async () => {
+  const {creditRegistration}=await import('../src/referrals.js');
+  const inviter=identifier();
+  const phone='+77010000880';
+  await db.query("INSERT INTO accounts (id,phone,role) VALUES ($1,$2,'client')",[inviter,phone]);
+  const token=await session(db,inviter);
+  process.env.MCLUB_PHONE_CODE_KEY='ab'.repeat(32);
+  try {
+    await transaction(c=>creditRegistration(c,phone,inviter,inviter,true));
+    const add=async n=>{
+      const id=identifier(), phone='+770100008'+String(n).padStart(2,'0');
+      await db.query("INSERT INTO accounts (id,phone,role) VALUES ($1,$2,'client')",[id,phone]);
+      await transaction(c=>creditRegistration(c,phone,id,inviter,true));
+      await transaction(c=>creditRegistration(c,phone,id,inviter,false));
+    };
+    for(let n=1;n<=9;n++) await add(n);
+    assert.deepEqual(await api('/me/referrals',{token}),{code:inviter,credited:9,rewards:0,goal:10});
+    await add(10);
+    assert.deepEqual(await api('/me/referrals',{token}),{code:inviter,credited:10,rewards:1,goal:10});
+    assert.equal((await api('/me/entitlement',{token})).active,true);
+  } finally {delete process.env.MCLUB_PHONE_CODE_KEY;}
+});
+
+test('a public meeting link exposes no chat, votes can change, revocation stops joins',async () => {
+  const person=async (name,n)=>{
+    const id=identifier();
+    await db.query("INSERT INTO accounts (id,phone,role) VALUES ($1,$2,'client')",[id,'+770100007'+n]);
+    const token=await session(db,id);
+    const profile=await api('/me/chat-settings',{token});
+    return {id,token,profile,name};
+  };
+  const leader=await person('leader',81), guest=await person('guest',82), stranger=await person('stranger',83);
+  const chat=await api('/me/chats',{method:'POST',token:leader.token,status:201,
+    body:{title:'Ужин',people:[guest.profile.handle]}});
+  const path='/me/chats/'+chat.id;
+  await api(path+'/messages',{method:'POST',token:leader.token,body:{body:'личное сообщение'},status:204});
+  await api(path+'/messages',{token:stranger.token,status:404});
+  assert.equal((await api('/me/chats',{token:guest.token}))[0].unread,1);
+  const created=await api(path+'/meetings',{method:'POST',token:leader.token,status:201,body:{
+    title:'План на вечер',
+    options:[{branchId:'forma-center',startsAt:new Date(Date.now()+86400000).toISOString()},
+      {branchId:'line-bostandyk',startsAt:new Date(Date.now()+172800000).toISOString()}],
+  }});
+  const meet='/me/meetings/'+created.id;
+  const data=await api(meet,{token:leader.token});
+  const link='/meetings/invite/'+data.joinCode;
+  const pub=await api(link);
+  assert.equal(pub.title,'План на вечер');
+  assert.equal(pub.chat_id,undefined);
+  assert.equal(pub.members,undefined);
+  await api(meet,{token:stranger.token,status:404});
+  for(const option of data.options){
+    await api(meet+'/vote',{method:'PUT',token:guest.token,body:{optionId:option.id,rsvp:'going'},status:204});
+  }
+  await api(meet,{method:'PATCH',token:leader.token,body:{winnerId:data.options[0].id},status:409});
+  await api(meet,{method:'PATCH',token:leader.token,body:{winnerId:data.options[1].id},status:204});
+  assert.equal((await api(meet,{token:guest.token})).winnerId,data.options[1].id);
+  await api(meet+'/vote',{method:'PUT',token:guest.token,body:{optionId:data.options[0].id,rsvp:'maybe'},status:409});
+  await api(meet,{method:'PATCH',token:leader.token,body:{revoke:true},status:204});
+  await api(link,{status:404});
+  await api(link+'/join',{method:'POST',token:stranger.token,status:404});
+});
+
+test('weekly guide needs verified visits and unique outside engagement before a single reward',async () => {
+  const client=async phone=>{
+    const id=identifier();
+    await db.query("INSERT INTO accounts (id,phone,role) VALUES ($1,$2,'client')",[id,phone]);
+    return {id,token:await session(db,id)};
+  };
+  const writer=await client('+77010000601');
+  const reader=await client('+77010000602');
+  const {rows:[cashier]}=await db.query("SELECT id FROM accounts WHERE email=$1",[email('discount-cashier')]);
+  const period=await api('/admin/guides',{method:'POST',token:admin,status:201,body:{
+    title:'Гид недели',startsAt:new Date(Date.now()-60000).toISOString(),endsAt:new Date(Date.now()+86400000).toISOString(),
+    targetPosts:3,minVisits:2,winnersLimit:2,engagement:1,
+  }});
+  const me='/me/guides/'+period.id;
+  const winner='/admin/guides/'+period.id+'/winners/'+writer.id;
+  for(const [index,branchId] of ['forma-center','line-bostandyk','drive-medeu'].entries()){
+    const visitId=index<2?randomUUID():null;
+    if(visitId)await db.query(`INSERT INTO challenges (id,code_hash,branch_id,cashier_id,client_id,receipt,amount,discount,status,confirmed_at,commercial)
+      VALUES ($1::uuid,$1::uuid::text,$2,$3,$4,$1::uuid::text,1000,10,'confirmed',now(),true)`,[visitId,branchId,cashier.id,writer.id]);
+    const entry=await api(me+'/entries',{method:'POST',token:writer.token,status:201,
+      body:{branchId,visitId,kind:visitId?'qr':null,body:'Честная публикация '+index}});
+    await api('/admin/guides/entries/'+entry.id,{method:'PATCH',token:admin,body:{approved:true,reason:'Тестовый гид'},status:204});
+    const react=(actor,action)=>api('/guides/entries/'+entry.id+'/action',{method:'PUT',token:actor.token,
+      body:{action,saved:true},status:204});
+    await react(writer,'plan');
+    if(index===2){
+      await api(winner,{method:'PUT',token:admin,body:{reason:'Попытка без внешнего зачёта'},status:409});
+    }
+    await react(reader,'save');
+    await react(reader,'plan');
+  }
+  assert.deepEqual((( {posts,visits})=>({posts,visits}))(await api(me,{token:writer.token})),{posts:3,visits:2});
+  await api(winner,{method:'PUT',token:admin,body:{reason:'Проверено'},status:204});
+  const initial=await api('/me/entitlement',{token:writer.token});
+  await api(winner,{method:'PUT',token:admin,body:{reason:'Повтор'},status:204});
+  assert.deepEqual(await api('/me/entitlement',{token:writer.token}),initial);
 });

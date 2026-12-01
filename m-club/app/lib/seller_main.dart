@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'catalog.dart';
 import 'shop_widgets.dart';
+import 'publisher.dart';
 
 void main() {
   const configured = String.fromEnvironment('MCLUB_API_URL');
@@ -30,6 +31,8 @@ class _SellerAppState extends State<SellerApp> {
   Widget build(BuildContext context) => MaterialApp(
     title: 'Privora Партнёр',
     debugShowCheckedModeBanner: false,
+    localizationsDelegates: GlobalMaterialLocalizations.delegates,
+    supportedLocales: const [Locale('ru'), Locale('kk')],
     theme: ThemeData(
       fontFamily: 'Noto Sans',
       colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xff23775f)),
@@ -80,7 +83,7 @@ class _SellerLoginState extends State<SellerLogin> {
           _password.clear();
         });
       } else {
-        setState(() => _error = 'Войдите под аккаунтом владельца партнёра.');
+        setState(() => _error = 'Войдите под учётной записью партнёра.');
       }
     } catch (_) {
       if (mounted) {
@@ -130,7 +133,7 @@ class _SellerLoginState extends State<SellerLogin> {
                   enabled: !_busy,
                   keyboardType: TextInputType.emailAddress,
                   decoration: const InputDecoration(
-                    labelText: 'Почта владельца',
+                    labelText: 'Почта сотрудника',
                   ),
                 ),
                 TextField(
@@ -214,6 +217,7 @@ class _SellerOfficeState extends State<SellerOffice> {
   @override
   void initState() {
     super.initState();
+    if (widget.api.staffRole == 'cashier') return;
     _branches = widget.api.staffBranches();
     // Attach a listener immediately even when the catalog tab is not built yet.
     unawaited(_branches.then<void>((_) {}, onError: (Object _) {}));
@@ -279,6 +283,21 @@ class _SellerOfficeState extends State<SellerOffice> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.api.staffRole == 'cashier') {
+      return Scaffold(
+        appBar: AppBar(
+          title: const Text('Privora Партнёр'),
+          actions: [
+            IconButton(
+              onPressed: _logout,
+              tooltip: 'Выйти',
+              icon: const Icon(Icons.logout),
+            ),
+          ],
+        ),
+        body: PublisherPanel(api: widget.api),
+      );
+    }
     final unread = (_orders ?? [])
         .where((order) => order['unread'] == true)
         .length;
@@ -296,7 +315,9 @@ class _SellerOfficeState extends State<SellerOffice> {
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 600),
-          child: _tab == 0
+          child: _tab == 2
+              ? PublisherPanel(api: widget.api)
+              : _tab == 0
               ? RefreshIndicator(
                   onRefresh: _refreshOrders,
                   child: ListView(
@@ -366,6 +387,10 @@ class _SellerOfficeState extends State<SellerOffice> {
           const NavigationDestination(
             icon: Icon(Icons.inventory_2_outlined),
             label: 'Товары и услуги',
+          ),
+          const NavigationDestination(
+            icon: Icon(Icons.storefront_outlined),
+            label: 'Страница и реклама',
           ),
         ],
       ),
@@ -689,11 +714,12 @@ class _ClubDiscountEditorState extends State<_ClubDiscountEditor> {
         save: true,
         savingPercent: percent,
       );
-      if (mounted)
+      if (mounted) {
         setState(() {
           _notice = 'Скидка сохранена.';
           _current = Future.value(saved);
         });
+      }
     } catch (error) {
       if (mounted) setState(() => _notice = shopError(error));
     } finally {
@@ -731,7 +757,7 @@ class _ClubDiscountEditorState extends State<_ClubDiscountEditor> {
                     enabled: !_saving,
                     keyboardType: TextInputType.number,
                     decoration: const InputDecoration(
-                      labelText: 'Скидка с M Club, %',
+                      labelText: 'Максимум для VIP с подпиской, %',
                       helperText: 'Пустое поле оставляет базовую скидку',
                     ),
                   ),

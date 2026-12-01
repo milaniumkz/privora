@@ -6,6 +6,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'catalog.dart';
+import 'loyalty.dart' show loyaltyPercent;
 import 'shop_widgets.dart';
 
 String actionError(Object error) {
@@ -468,8 +469,8 @@ class _HistoryDialogState extends State<HistoryDialog> {
             for (final row in rows)
               ListTile(
                 title: Text(
-                  row['percent'] is int
-                      ? 'Скидка ${row['percent']}% · ${tenge(row['discount'] as int)}'
+                  row['percent'] is num
+                      ? 'Скидка ${loyaltyPercent(row['percent'] as num)}% · ${tenge(row['discount'] as int)}'
                       : 'Скидка ${tenge(row['discount'] as int)}',
                 ),
                 subtitle: Text(
@@ -649,8 +650,8 @@ class _DemoReceiptFormState extends State<DemoReceiptForm> {
         if (receipt != null) ...[
           Text('Обычная цена: ${tenge(receipt['amount'] as int)}'),
           Text(
-            receipt['percent'] is int
-                ? 'Скидка ${receipt['percent']}%: ${tenge(receipt['discount'] as int)}'
+            receipt['percent'] is num
+                ? 'Скидка ${loyaltyPercent(receipt['percent'] as num)}%: ${tenge(receipt['discount'] as int)}'
                 : 'Скидка: ${tenge(receipt['discount'] as int)}',
           ),
           Text('Итого: ${tenge(receipt['total'] as int)}'),

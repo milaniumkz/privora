@@ -5,11 +5,13 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'account_widgets.dart';
 import 'club_dock.dart';
-import 'home_banners.dart';
 import 'catalog.dart';
 import 'partner_map.dart';
 import 'street_map.dart';
 import 'shop_widgets.dart';
+import 'social_widgets.dart';
+import 'social_chats.dart';
+import 'loyalty.dart';
 
 const jade = Color(0xff183e32);
 const pearl = Color(0xfff3f6f2);
@@ -40,6 +42,8 @@ class MClubApp extends StatelessWidget {
   Widget build(BuildContext context) => MaterialApp(
     title: 'Privora',
     debugShowCheckedModeBanner: false,
+    localizationsDelegates: GlobalMaterialLocalizations.delegates,
+    supportedLocales: const [Locale('ru'), Locale('kk')],
     theme: ThemeData(
       fontFamily: 'Noto Sans',
       colorScheme: ColorScheme.fromSeed(seedColor: leaf, surface: pearl),
@@ -51,7 +55,13 @@ class MClubApp extends StatelessWidget {
       ),
       chipTheme: const ChipThemeData(backgroundColor: Colors.white),
     ),
-    home: ClubShell(catalog: catalog),
+    home: switch ((catalog, Uri.base.queryParameters['meeting'])) {
+      (final ApiCatalog api, final String code) => MeetingInvite(
+        api: api,
+        code: code,
+      ),
+      _ => ClubShell(catalog: catalog),
+    },
   );
 }
 
@@ -107,14 +117,11 @@ class _ClubShellState extends State<ClubShell> {
     super.dispose();
   }
 
-  int _bannerRefresh = 0;
-
   Future<void> _refresh() async {
     final next = widget.catalog.load();
     setState(() {
       _load = next;
       _loadMembership();
-      _bannerRefresh++;
     });
     await next.then<void>((_) {}, onError: (Object _) {});
   }
@@ -184,6 +191,31 @@ class _ClubShellState extends State<ClubShell> {
   }
 
   void _openPartner(Partner partner, CatalogData data) {
+    if ((widget.catalog, partner.brandId) case (
+      final ApiCatalog api,
+      final String brand,
+    )) {
+      openBrand(
+        context,
+        api,
+        brand,
+        branch: partner.branchId,
+        onSessionChanged: _refresh,
+        favorite: data.favorites.contains(partner.id),
+        onFavorite: (value) async {
+          await widget.catalog.setFavorite(partner.id, value);
+          if (!mounted) return;
+          setState(() {
+            if (value) {
+              data.favorites.add(partner.id);
+            } else {
+              data.favorites.remove(partner.id);
+            }
+          });
+        },
+      );
+      return;
+    }
     Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (context) => PartnerPage(
@@ -284,6 +316,16 @@ class _ClubShellState extends State<ClubShell> {
                           ),
                         ),
                       ),
+                    if (widget.catalog case final ApiCatalog api)
+                      IconButton(
+                        tooltip: 'Чаты',
+                        onPressed: () => openSocialChats(context, api),
+                        icon: const Icon(
+                          LucideIcons.messageCircle,
+                          size: 20,
+                          color: leaf,
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -306,7 +348,11 @@ class _ClubShellState extends State<ClubShell> {
                 ),
               )
             : const Center(child: CircularProgressIndicator()),
-        bottomNavigationBar: ClubDock(selected: _tab, onSelect: _selectTab),
+        bottomNavigationBar: ClubDock(
+          selected: _tab,
+          onSelect: _selectTab,
+          social: widget.catalog is ApiCatalog,
+        ),
       );
     },
   );
@@ -348,18 +394,6 @@ class _ClubShellState extends State<ClubShell> {
                 padding: const EdgeInsets.all(16),
                 child: Text(announcement),
               ),
-            ),
-          if (widget.catalog case final ApiCatalog api)
-            HomeBanners(
-              key: ValueKey((_cityId(data), _bannerRefresh)),
-              api: api,
-              city: cityId,
-              onOpen: (offerId) {
-                final partner = cityPartners
-                    .where((p) => p.id == offerId)
-                    .firstOrNull;
-                if (partner != null) _openPartner(partner, data);
-              },
             ),
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -409,6 +443,12 @@ class _ClubShellState extends State<ClubShell> {
             )
           else
             const Text('В этом городе пока нет партнёров.'),
+          if (widget.catalog case final ApiCatalog api)
+            OutlinedButton.icon(
+              onPressed: () => gatherCompany(context, api),
+              icon: const Icon(Icons.group_add_outlined),
+              label: const Text('Собрать компанию'),
+            ),
         ],
       ),
       ClubTab.map => PageContent(
@@ -525,11 +565,62 @@ class _ClubShellState extends State<ClubShell> {
           ),
         ],
       ),
+      ClubTab.feed =>
+        widget.catalog is ApiCatalog
+            ? CityFeed(
+                key: ValueKey(cityId),
+                api: widget.catalog as ApiCatalog,
+                city: cityId,
+              )
+            : const Center(child: Text('Публикаций пока нет.')),
       ClubTab.profile => PageContent(
         children: [
           const SectionHeading('Профиль', 'Аккаунт и поддержка M Club.'),
           if (widget.catalog case final ApiCatalog api)
             AccountActions(api: api, onSessionChanged: _refresh),
+          if (widget.catalog case final ApiCatalog api) ...[
+            OutlinedButton.icon(
+              onPressed: () async {
+                final navigator = Navigator.of(context);
+                if (!await socialSignIn(context, api) || !navigator.mounted) {
+                  return;
+                }
+                await navigator.push<void>(
+                  MaterialPageRoute(builder: (_) => LoyaltyPage(api: api)),
+                );
+              },
+              icon: const Icon(Icons.stars_outlined),
+              label: const Text('Накопительная скидка'),
+            ),
+            OutlinedButton.icon(
+              onPressed: () => _selectTab(ClubTab.saved),
+              icon: const Icon(Icons.bookmark_outline),
+              label: const Text('Избранное'),
+            ),
+            OutlinedButton.icon(
+              onPressed: () async {
+                if (!await socialSignIn(context, api) ||
+                    !mounted ||
+                    !context.mounted) {
+                  return;
+                }
+                await Navigator.push<void>(
+                  context,
+                  MaterialPageRoute(builder: (_) => ReferralsPage(api: api)),
+                );
+              },
+              icon: const Icon(Icons.person_add_outlined),
+              label: const Text('Пригласить друзей'),
+            ),
+            OutlinedButton.icon(
+              onPressed: () => showSearch<void>(
+                context: context,
+                delegate: BrandSearch(api, cityId),
+              ),
+              icon: const Icon(Icons.search),
+              label: const Text('Поиск заведений'),
+            ),
+          ],
         ],
       ),
     };
@@ -1220,7 +1311,7 @@ class _PartnerPageState extends State<PartnerPage> {
                             ? partner.percent
                             : partner.clubPercent)
                         case final int club)
-                      Text('С M Club −$club%'),
+                      Text('Максимум с подпиской на VIP −$club%'),
                     const SizedBox(height: 6),
                     Text(partner.terms),
                     if (partner.basePercent == null) ...[

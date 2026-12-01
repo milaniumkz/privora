@@ -9,30 +9,84 @@ export const discounts = Router();
 const admin = auth('admin');
 const owner = auth('owner','admin');
 
-export function simpleDiscount(amount,percent) {
-  return Math.floor(amount*percent/100);
+export const loyaltyTiers = Object.freeze([
+  Object.freeze({id:'start',name:'Старт',threshold:0,freeShare:0,paidShare:50}),
+  Object.freeze({id:'plus',name:'Плюс',threshold:25000,freeShare:20,paidShare:65}),
+  Object.freeze({id:'premium',name:'Премиум',threshold:100000,freeShare:30,paidShare:80}),
+  Object.freeze({id:'vip',name:'VIP',threshold:250000,freeShare:40,paidShare:100}),
+]);
+
+export function simpleDiscount(amount,points) {
+  return Math.floor(amount*points/10000);
+}
+
+export function lockLoyalty(c,accountId) {
+  return c.query('SELECT pg_advisory_xact_lock(9,hashtext($1::text))',[accountId]);
 }
 
 export function quoteToken(row) {
   return createHash('sha256').update(JSON.stringify([row.id,row.amount,row.discount,
-    row.applied_percent,row.discount_kind])).digest('hex');
+    row.applied_basis_points,row.discount_kind,row.loyalty_tier])).digest('hex');
+}
+
+async function loyalty(c,clientId) {
+  if (!clientId) return {spent:0,active:false,tier:loyaltyTiers[0],next:loyaltyTiers[1]};
+  const row = await one(c,`SELECT a.active,
+    EXISTS (SELECT 1 FROM entitlements e WHERE e.account_id=a.id AND e.expires_at>clock_timestamp() AND e.commercial) AS member,
+    coalesce((SELECT sum(calculation_total) FROM challenges
+      WHERE client_id=a.id AND status='confirmed' AND commercial),0)
+    +coalesce((SELECT sum(price) FROM shop_orders WHERE account_id=a.id AND status IN ('paid','completed')),0) AS spent
+    FROM accounts a WHERE a.id=$1 AND a.role='client'`,[clientId]);
+  requireThat(row?.active,401,'invalid_session');
+  const spent = Number(row.spent);
+  const index = loyaltyTiers.findLastIndex(stage=>spent>=stage.threshold);
+  return {spent,active:row.member,tier:loyaltyTiers[index],next:loyaltyTiers[index+1] ?? null};
+}
+
+export function loyaltyPrice(basePercent,clubPercent,progress) {
+  const base = basePercent*100;
+  const maximum = (clubPercent ?? 0)*100;
+  if (maximum<=base) return {points:base,kind:'base'};
+  const scaled = maximum*(progress.active ? progress.tier.paidShare : progress.tier.freeShare)/100;
+  if (!progress.active) {
+    const points = Math.max(base,scaled);
+    return {points,kind:points===base?'base':'loyalty'};
+  }
+  const freeVip = Math.max(base,maximum*loyaltyTiers.at(-1).freeShare/100);
+  const limit = progress.tier.id==='vip' ? maximum : maximum-1;
+  return {points:Math.min(limit,Math.max(scaled,freeVip+1)),kind:'club'};
 }
 
 export async function liveDiscount(c,branchId,offerId,clientId) {
   const row = await one(c,`SELECT b.active AND p.active AS active,d.base_percent,published.id AS version_id,
-    CASE WHEN b.club_discount_override THEN b.club_discount_percent ELSE published.percent END AS club_percent,
-    EXISTS (SELECT 1 FROM accounts a WHERE a.id=$3 AND a.active AND a.role='client') AS client_active,
-    EXISTS (SELECT 1 FROM entitlements e WHERE e.account_id=$3 AND e.expires_at>clock_timestamp() AND e.commercial) AS member
+    CASE WHEN b.club_discount_override THEN b.club_discount_percent ELSE published.percent END AS club_percent
     FROM branches b JOIN organizations p ON p.id=b.organization_id CROSS JOIN discount_policy d
     LEFT JOIN LATERAL (SELECT v.id,v.percent FROM offer_versions v JOIN offers o ON o.id=v.offer_id
       WHERE o.branch_id=b.id AND ($2::text IS NULL OR o.id=$2)
       AND v.status='published' AND v.schedule_span @> clock_timestamp()
-      ORDER BY o.id LIMIT 1) published ON true WHERE b.id=$1`,[branchId,offerId ?? null,clientId ?? null]);
+      ORDER BY o.id LIMIT 1) published ON true WHERE b.id=$1`,[branchId,offerId ?? null]);
   requireThat(row?.active,409,'branch_inactive');
-  requireThat(!clientId || row.client_active,401,'invalid_session');
-  const useClub = row.member && row.club_percent !== null;
-  return {percent:useClub ? row.club_percent : row.base_percent,kind:useClub ? 'club' : 'base',versionId:row.version_id};
+  const progress = await loyalty(c,clientId);
+  return {...loyaltyPrice(row.base_percent,row.club_percent,progress),tier:progress.tier.id,versionId:row.version_id};
 }
+
+discounts.get('/me/loyalty',auth('client'),async (req,res) => {
+  const progress = await loyalty(db,req.user.id);
+  const {base_percent:basePercent} = await one(db,'SELECT base_percent FROM discount_policy');
+  res.json({...progress,basePercent,tiers:loyaltyTiers});
+});
+
+discounts.get('/branches/:branch/discount',async (req,res) => {
+  const row = await one(db,`SELECT b.id FROM branches b JOIN organizations o ON o.id=b.organization_id
+    WHERE b.id=$1 AND b.active AND o.active`,[req.params.branch]);
+  requireThat(row,404,'branch_not_found');
+  res.json((await branchDiscounts(db,row.id))[0]);
+});
+
+discounts.get('/me/branches/:branch/discount',auth('client'),async (req,res) => {
+  const quote = await liveDiscount(db,req.params.branch,req.query.offerId,req.user.id);
+  res.json({percent:quote.points/100,tier:quote.tier,kind:quote.kind});
+});
 
 async function branchDiscounts(connection,branch = null) {
   return (await connection.query(`SELECT b.id,b.name,b.club_discount_override AS override,

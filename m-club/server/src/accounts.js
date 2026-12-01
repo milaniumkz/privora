@@ -70,6 +70,8 @@ accounts.delete('/me', auth('client'), async (req,res) => {
     await c.query('DELETE FROM sessions WHERE account_id=$1',[req.user.id]);
     await c.query('DELETE FROM favorites WHERE account_id=$1',[req.user.id]);
     await c.query('DELETE FROM verified_reviews WHERE account_id=$1',[req.user.id]);
+    await c.query("UPDATE guide_entries SET state='deleted',body='[deleted]' WHERE account_id=$1",[req.user.id]);
+    await c.query('DELETE FROM guide_reactions WHERE account_id=$1',[req.user.id]);
     await c.query('DELETE FROM brand_follows WHERE account_id=$1',[req.user.id]);
     await c.query('DELETE FROM social_interests WHERE account_id=$1',[req.user.id]);
     await c.query('DELETE FROM post_actions WHERE account_id=$1',[req.user.id]);
@@ -101,7 +103,7 @@ accounts.get('/me/entitlement', auth(), async (req,res) => {
 });
 
 accounts.get('/me/redemptions', auth('client'), async (req,res) => {
-  const {rows} = await db.query(`SELECT id,branch_id,amount,discount,applied_percent AS percent,discount_kind AS "discountKind",calculation_total AS total,status,confirmed_at FROM challenges
+  const {rows} = await db.query(`SELECT id,branch_id,amount,discount,coalesce(applied_basis_points::float/100,applied_percent) AS percent,loyalty_tier AS tier,discount_kind AS "discountKind",calculation_total AS total,status,confirmed_at FROM challenges
     WHERE client_id=$1 AND (NOT $2::boolean OR commercial) AND status IN ('confirmed','reversed') ORDER BY confirmed_at DESC LIMIT 100`,[req.user.id,production()]);
   res.json(rows);
 });

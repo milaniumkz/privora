@@ -31,6 +31,28 @@ const scoped = (title, method, path = '', fields = []) => ({ title, method, path
 const action = (title, method, path, ...fields) => ({ title, method, path: typeof path === 'function' ? path : () => path, fields });
 
 const adminActions = [
+  action('Подтверждение страницы партнёра','PATCH',d => '/admin/brands/' + url(d.id) + '/verification',
+    id,field('verified','Подтверждён','boolean',['true','false']),reason),
+  action('Продвижение в ленте','GET','/admin/feed-promotions'),
+  action('Модерация продвижения','PATCH',d => '/admin/feed-promotions/' + url(d.id) + '/moderate',
+    id,field('approved','Одобрить','boolean',['true','false']),reason),
+  action('Подтвердить внешнюю оплату рекламы','POST',d => '/admin/feed-promotions/' + url(d.id) + '/manual-payment',
+    id,field('reference','Номер фактического платежа')),
+  action('Район филиала','PUT',d => '/admin/branches/' + url(d.id) + '/district',id,field('district','Название района')),
+  action('Жалобы на подтверждённые отзывы','GET','/admin/review-reports'),
+  action('Решение по отзыву','PATCH',d => '/admin/verified-reviews/' + url(d.id),
+    id,field('hide','Скрыть','boolean',['true','false']),reason),
+  action('Жалобы из чатов','GET','/admin/chat-reports'),
+  action('Гид недели · создать период','POST','/admin/guides',
+    field('title','Название'),field('startsAt','Старт в ISO UTC'),field('endsAt','Окончание в ISO UTC'),
+    field('targetPosts','Порог публикаций (3 или 11 для акции)','number'),field('minVisits','Минимум визитов','number'),
+    field('engagement','Порог уникальных сохранений и планов','number'),field('winnersLimit','Лимит победителей','number')),
+  action('Гид недели · очередь публикаций','GET','/admin/guides/entries'),
+  action('Гид недели · решение модератора','PATCH',d => '/admin/guides/entries/' + url(d.id),
+    id,field('approved','Одобрить','boolean',['true','false']),reason),
+  action('Гид недели · подтвердить победителя','PUT',d => '/admin/guides/' + url(d.id) + '/winners/' + url(d.account),
+    id,field('account','ID клиента'),reason),
+
   action('Базовая скидка без подписки','GET','/admin/discount-policy'),
   action('Изменить базовую скидку без подписки','PUT','/admin/discount-policy',
     field('basePercent','Базовая скидка, %','number'),reason),
@@ -101,7 +123,7 @@ function managementActions(role, commercial) {
   return [
     scoped('Скидки филиала','GET','/discount'),
     {...scoped('Скидка по подписке','PUT','/discount',[
-      field('clubPercent','Скидка M Club, % (пусто — без клубной скидки)','number',undefined,true),
+      field('clubPercent','Максимальная скидка VIP с подпиской, % (пусто — базовая)','number',undefined,true),
     ]), transform:values => ({clubPercent:values.clubPercent ?? null})},
     scoped('Товары и услуги филиала','GET','/shop/items'),
     scoped('Добавить товар или услугу','POST','/shop/items',[
@@ -360,7 +382,7 @@ function cashierQuoteForm() {
     confirm.disabled = !quote;
     const money = value => new Intl.NumberFormat('ru-KZ').format(value) + ' ₸';
     amounts.textContent = 'До скидки: ' + money(row.amount) + ' · Скидка: ' + money(row.discount) +
-      (row.percent == null ? '' : ' (' + row.percent + '%)') + ' · К оплате: ' + money(row.total) +
+      (row.percent == null ? '' : ' (' + new Intl.NumberFormat('ru-KZ').format(row.percent) + '%)') + ' · К оплате: ' + money(row.total) +
       (row.status === 'confirmed' ? ' · Подтверждено' : '');
   };
   const endpoint = value => '/partner/qr-challenges/' + url(value);

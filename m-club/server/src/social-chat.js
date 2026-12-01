@@ -51,7 +51,7 @@ socialChat.get('/me/chats',client,async (req,res) => {
   res.json((await db.query(`SELECT c.id,
     CASE WHEN c.direct_key IS NULL THEN c.title ELSE coalesce((SELECT s.display_name FROM social_chat_members x
       LEFT JOIN chat_settings s ON s.account_id=x.account_id WHERE x.chat_id=c.id AND x.account_id<>$1 LIMIT 1),'Диалог') END AS title,
-    m.muted,coalesce(latest.at,c.created_at) AS "updatedAt",
+    (c.direct_key IS NOT NULL) AS direct,m.muted,coalesce(latest.at,c.created_at) AS "updatedAt",
     (SELECT count(*)::int FROM social_messages s WHERE s.chat_id=c.id AND s.account_id<>$1 AND s.created_at>m.read_at
       AND NOT EXISTS (SELECT 1 FROM chat_blocks b WHERE b.owner_id=$1 AND b.blocked_id=s.account_id)) AS unread
     FROM social_chat_members m JOIN social_chats c ON c.id=m.chat_id
@@ -194,7 +194,7 @@ socialChat.get('/me/meetings/:id',client,async (req,res) => {
     LEFT JOIN shop_items i ON i.id=x.item_id AND i.active WHERE x.meeting_id=$1 ORDER BY x.starts_at`,[m.id]);
   const vote = await one(db,'SELECT option_id AS "optionId",rsvp FROM meeting_votes WHERE meeting_id=$1 AND account_id=$2',[m.id,req.user.id]);
   const going = await one(db,"SELECT count(*)::int AS count FROM meeting_votes WHERE meeting_id=$1 AND rsvp='going'",[m.id]);
-  const order = m.booking_id ? await one(db,'SELECT status,booking_confirmed AS confirmed FROM shop_orders WHERE id=$1',[m.booking_id]) : null;
+  const order = m.booking_id ? await one(db,'SELECT status,booking_confirmed AS confirmed,booking_at AS "bookingAt",reschedule_at AS "rescheduleAt" FROM shop_orders WHERE id=$1',[m.booking_id]) : null;
   res.json({id:m.id,title:m.title,winnerId:m.winning_option,organizer:m.organizer===req.user.id,joinCode:m.join_code,
     options:rows,vote,going:going.count,booking:order});
 });

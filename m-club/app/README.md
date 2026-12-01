@@ -42,9 +42,10 @@ Android с отдельным идентификатором `kz.milanium.m_club
 MCLUB_SELLER_BUILD=1 flutter build apk --target lib/seller_main.dart
 ```
 
-Для iOS на Mac после `flutter pub get` и `pod install` соберите схему Runner с отдельным идентификатором и точкой входа. Подписание и команда Apple должны поддерживать этот идентификатор.
+Для iOS на Mac подготовьте рабочую область Flutter и соберите схему Runner с отдельным идентификатором и точкой входа. Подписание и команда Apple должны поддерживать этот идентификатор.
 
 ```sh
+flutter build ios --config-only --no-codesign --target lib/seller_main.dart
 xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner -configuration Release \
   -archivePath build/ios/archive/PrivoraPartner.xcarchive \
   MCLUB_PRODUCT_SUFFIX=.partner 'MCLUB_DISPLAY_NAME=Privora Партнёр' \

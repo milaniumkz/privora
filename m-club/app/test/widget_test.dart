@@ -206,7 +206,7 @@ void main() {
       final bounds = tester.getRect(item);
       expect(bounds.width, bounds.height);
       expect(bounds.width, greaterThanOrEqualTo(48));
-      expect(bounds.height, lessThanOrEqualTo(56));
+      expect(bounds.height, lessThanOrEqualTo(50));
       expect(bounds.left, greaterThanOrEqualTo(12));
       expect(bounds.right, lessThanOrEqualTo(308));
       expect(

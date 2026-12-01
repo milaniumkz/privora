@@ -48,7 +48,7 @@ class ClubDock extends StatelessWidget {
             ],
           ),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
             child: Semantics(
               container: true,
               explicitChildNodes: true,
@@ -58,7 +58,7 @@ class ClubDock extends StatelessWidget {
                 builder: (context, constraints) {
                   final diameter = ((constraints.maxWidth - 20) / 5).clamp(
                     0.0,
-                    56.0,
+                    50.0,
                   );
                   return Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -115,30 +115,28 @@ class _DockButton extends StatelessWidget {
             customBorder: const CircleBorder(),
             onTap: onTap,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      tab.icon,
-                      color: foreground,
-                      size: diameter < 54 ? 18 : 20,
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      tab.label,
-                      maxLines: 1,
-                      style: TextStyle(
-                        color: foreground,
-                        fontSize: diameter < 54 ? 8.8 : 9.6,
-                        fontWeight: FontWeight.w700,
-                        height: 1,
+              padding: const EdgeInsets.all(5),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(tab.icon, color: foreground, size: 18),
+                  const SizedBox(height: 4),
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        tab.label,
+                        maxLines: 1,
+                        style: TextStyle(
+                          color: foreground,
+                          fontSize: 9,
+                          fontWeight: FontWeight.w700,
+                          height: 1,
+                        ),
                       ),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ),
           ),

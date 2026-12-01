@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 260" role="img" aria-label="M Club">
+<defs><linearGradient id="g" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#3A9775"/><stop offset="1" stop-color="#194E40"/></linearGradient></defs>
+<rect width="260" height="260" rx="64" fill="#277d61"/>
+<path d="M50 179V84q0-14 12-3l65 60 63-61q12-11 12 3v96" stroke="#FCFCF3" stroke-width="18" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M50 177l49-46 28 27 28-27" stroke="#BCE5CC" stroke-width="12" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<circle cx="202" cy="179" r="9" fill="#BCE5CC"/>
+</svg>

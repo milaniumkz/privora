@@ -1,0 +1,205 @@
+const login = document.querySelector('#login');
+const office = document.querySelector('#office');
+const status = document.querySelector('#status');
+const branch = document.querySelector('#branch');
+const actions = document.querySelector('#actions');
+const results = document.querySelector('#results');
+const result = document.querySelector('#result');
+const logout = document.querySelector('#logout');
+const roleNames = { admin: 'Администратор', owner: 'Владелец партнёра', cashier: 'Кассир' };
+let token;
+
+async function api(path, method = 'GET', body) {
+  const response = await fetch('/v1' + path, {
+    method,
+    headers: { ...(token && { Authorization: 'Bearer ' + token }), ...(body && { 'Content-Type': 'application/json' }) },
+    body: body && JSON.stringify(body),
+  });
+  const data = response.status === 204 ? null : await response.json();
+  if (!response.ok) throw new Error(data.error);
+  return data;
+}
+
+const field = (name, label, type = 'text', options) => ({ name, label, type, options });
+const id = field('id', 'Идентификатор');
+const reason = field('reason', 'Причина');
+const active = field('active', 'Доступность', 'boolean', ['true','false']);
+const current = () => '/partner/branches/' + encodeURIComponent(branch.value);
+const url = value => encodeURIComponent(value);
+const scoped = (title, method, path = '', fields = []) => ({ title, method, path: () => current() + path, fields, scoped:true });
+const action = (title, method, path, ...fields) => ({ title, method, path: typeof path === 'function' ? path : () => path, fields });
+
+const adminActions = [
+  action('Партнёры', 'GET', '/admin/partners'),
+  action('Создать партнёра', 'POST', '/admin/partners', id, field('name','Название')),
+  action('Изменить доступность партнёра','PATCH',d => '/admin/partners/' + url(d.id), id, active, reason),
+  action('Создать филиал', 'POST', '/admin/branches', id, field('organizationId','Идентификатор партнёра'),
+    field('cityId','Город', 'text', ['almaty','astana','shymkent','pavlodar']), field('name','Название'),
+    field('address','Адрес'),field('hours','Часы работы'),field('phone','Телефон'),
+    field('x','X на схеме (0–1)','decimal'),field('y','Y на схеме (0–1)','decimal')),
+  action('Изменить доступность филиала','PATCH',d => '/admin/branches/' + url(d.id), id, active, reason),
+  action('Версии на модерации','GET','/admin/offer-versions'),
+  action('Модерация оффера','POST',d => '/admin/offer-versions/' + url(d.id) + '/moderate',id,
+    field('status','Решение','text',['published','draft','paused']),reason),
+  action('Заявки на продвижение','GET','/admin/campaigns'),
+  action('Решение по заявке','PATCH',d => '/admin/campaigns/' + url(d.id),id,
+    field('status','Статус','text',['approved','rejected','active','closed']),reason),
+  action('Обращения','GET','/admin/support'),
+  action('Закрыть обращение','PATCH',d => '/admin/support/' + url(d.id) + '/close',id),
+  action('Аудит','GET','/admin/audit'),
+  action('Выдать тестовое право','PUT',d => '/admin/demo-entitlements/' + url(d.id),id,field('days','Дней','number'),reason),
+];
+
+function managementActions(role) {
+  const createOffer = action('Создать версию оффера','POST',d => current() + '/offers/' + url(d.id) + '/versions',
+    id,field('category','Категория','text',['coffee','beauty','auto']),field('description','Описание'),
+    field('terms','Условия'),field('restrictions','Ограничения'),
+    field('image','Фото','text',['coffee.jpg','spa.jpg','auto.jpg']),field('percent','Скидка, %','number'),field('minimum','Минимальный чек, ₸','number'));
+  return [
+    scoped('Офферы филиала','GET','/offers'),
+    {...createOffer,scoped:true},
+    action('Отправить на модерацию','POST',d => '/partner/offer-versions/' + url(d.id) + '/submit',id),
+    scoped('Сотрудники','GET','/staff'),
+    scoped('Добавить сотрудника','POST','/staff',[
+      field('email','Электронная почта','email'),field('password','Начальный пароль','password'),
+      field('role','Роль','text',role === 'admin' ? ['owner','cashier'] : ['cashier']),reason,
+    ]),
+    {...action('Отозвать доступ','DELETE',d => current() + '/staff/' + url(d.id),id,reason),scoped:true},
+    scoped('Отчёт','GET','/reports'),
+    scoped('Заявки филиала','GET','/campaigns'),
+    scoped('Подать заявку','POST','/campaigns',[field('title','Название')]),
+    action('Сторно тестового чека','POST',d => '/partner/demo-challenges/' + url(d.id) + '/reverse',id,reason),
+  ];
+}
+
+const cashierActions = [
+  scoped('Опубликованные офферы','GET','/offers'),
+  scoped('Тестовые чеки','GET','/demo-challenges'),
+  scoped('Создать тестовый чек','POST','/demo-challenges',[
+    field('offerId','Идентификатор оффера'),field('receipt','Номер чека'),field('amount','Сумма, ₸','number'),
+  ]),
+  action('Подтвердить чек','POST',d => '/partner/demo-challenges/' + url(d.id) + '/confirm',id),
+  action('Отменить чек','POST',d => '/partner/demo-challenges/' + url(d.id) + '/cancel',id),
+];
+
+function showStatus(message, error = false) {
+  status.textContent = message;
+  status.toggleAttribute('data-error',error);
+}
+
+function showResult(title, data) {
+  document.querySelector('#result-title').textContent = title;
+  results.hidden = false;
+  result.replaceChildren();
+  const rows = data === null ? [] : Array.isArray(data) ? data : [data];
+  if (!rows.length) {
+    result.textContent = data === null ? 'Операция выполнена.' : 'Записей пока нет.';
+    return;
+  }
+  const columns = [...new Set(rows.flatMap(Object.keys))];
+  const table = document.createElement('table');
+  const head = table.createTHead().insertRow();
+  for (const column of columns) {
+    const label = document.createElement('th');
+    label.scope = 'col';
+    label.textContent = column;
+    head.append(label);
+  }
+  const body = table.createTBody();
+  for (const row of rows) {
+    const entry = body.insertRow();
+    for (const column of columns) entry.insertCell().textContent = row[column] ?? '—';
+  }
+  result.append(table);
+}
+
+function createForm(definition) {
+  const form = document.createElement('form');
+  const heading = document.createElement('h2');
+  heading.textContent = definition.title;
+  form.append(heading);
+  for (const spec of definition.fields) {
+    const label = document.createElement('label');
+    label.textContent = spec.label;
+    const input = document.createElement(spec.options ? 'select' : 'input');
+    input.name = spec.name;
+    input.setAttribute('aria-label', spec.label);
+    input.required = true;
+    if (spec.options) {
+      for (const value of spec.options) input.add(new Option(value,value));
+    } else {
+      input.type = spec.type === 'decimal' ? 'number' : spec.type;
+      if (spec.type === 'decimal') { input.step = 'any'; input.min = 0; input.max = 1; }
+      if (spec.type === 'password') { input.minLength = 12; input.autocomplete = 'new-password'; }
+    }
+    label.append(input);
+    form.append(label);
+  }
+  const button = document.createElement('button');
+  button.disabled = Boolean(definition.scoped && !branch.value);
+  button.textContent = definition.method === 'GET' ? 'Показать' : 'Выполнить';
+  form.append(button);
+  form.onsubmit = async event => {
+    event.preventDefault();
+    button.disabled = true;
+    showStatus('Выполняется…');
+    try {
+      const values = Object.fromEntries(new FormData(form));
+      for (const spec of definition.fields) {
+        if (['number','decimal'].includes(spec.type)) values[spec.name] = Number(values[spec.name]);
+        if (spec.type === 'boolean') values[spec.name] = values[spec.name] === 'true';
+      }
+      const body = definition.method === 'GET' ? undefined : values;
+      showResult(definition.title,await api(definition.path(values),definition.method,body));
+      showStatus('Готово.');
+    } catch (error) {
+      showStatus('Операция не выполнена. Код: ' + error.message,true);
+    } finally {
+      button.disabled = false;
+    }
+  };
+  return form;
+}
+
+async function openOffice(role) {
+  const branches = await api('/partner/branches');
+  branch.replaceChildren(...branches.map(row => new Option(row.name + ' · ' + row.id,row.id)));
+  const definitions = role === 'cashier' ? cashierActions
+    : [...(role === 'admin' ? adminActions : []), ...managementActions(role)];
+  actions.replaceChildren(...definitions.map(createForm));
+  document.querySelector('#role').textContent = roleNames[role];
+  login.reset();
+  login.hidden = true;
+  office.hidden = logout.hidden = false;
+}
+
+login.onsubmit = async event => {
+  event.preventDefault();
+  const button = login.querySelector('button');
+  button.disabled = true;
+  try {
+    const session = await api('/auth/login','POST',Object.fromEntries(new FormData(login)));
+    token = session.token;
+    if (!Object.hasOwn(roleNames,session.role)) {
+      await api('/auth/logout','POST');
+      throw new Error('role_not_supported');
+    }
+    await openOffice(session.role);
+    showStatus('');
+  } catch (error) {
+    token = undefined;
+    showStatus('Вход не выполнен. Код: ' + error.message,true);
+  } finally {
+    button.disabled = false;
+  }
+};
+
+logout.onclick = async () => {
+  try { await api('/auth/logout','POST'); } catch { /* Local sign-out still completes. */ }
+  token = undefined;
+  result.replaceChildren();
+  actions.replaceChildren();
+  office.hidden = logout.hidden = results.hidden = true;
+  login.hidden = false;
+  showStatus('');
+};

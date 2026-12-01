@@ -5,6 +5,7 @@ import { auth, identifier, tokenHash } from './auth.js';
 import { db, transaction } from './db.js';
 import { integer, one, requireThat, text } from './http.js';
 import { audit, branchAccess } from './management.js';
+import { checkCashierAction, nextReceiptStatus, priceReceipt } from './rules.js';
 
 export const redemptions = Router();
 const demo = (req,res,next) => {
@@ -44,9 +45,7 @@ redemptions.post('/partner/branches/:branch/demo-challenges', demo, auth('cashie
       [text(offerId),branch.id,branch.organization_id]);
     requireThat(offer,404,'offer_not_found');
     const ref = text(receipt,100);
-    const value = integer(amount,1,100000000);
-    requireThat(value >= offer.minimum,422,'minimum_not_met');
-    const discount = Math.min(Math.floor(value * offer.percent / 100),offer.maximum_discount ?? value);
+    const {amount: value, discount} = priceReceipt(amount, offer);
     await c.query(`UPDATE challenges SET status='expired' WHERE branch_id=$1 AND receipt=$2
       AND status IN ('issued','reserved') AND expires_at<=now()`,[branch.id,ref]);
     return one(c,`INSERT INTO challenges (id,code_hash,branch_id,version_id,cashier_id,receipt,amount,discount)
@@ -92,22 +91,15 @@ redemptions.get('/partner/branches/:branch/demo-challenges', demo, auth('cashier
 
 redemptions.post('/partner/demo-challenges/:id/:action', demo, auth('cashier','owner','admin'), async (req,res) => {
   const {id,action} = req.params;
-  requireThat(['confirm','cancel','reverse'].includes(action),404,'action_not_found');
-  requireThat(action === 'reverse' ? req.user.role !== 'cashier' : req.user.role === 'cashier',403,'forbidden');
+  checkCashierAction(action, req.user.role);
   const result = await transaction(async c => {
     const row = await one(c,`SELECT * FROM challenges WHERE id::text=$1 AND
       ($2 <> 'cashier' OR cashier_id=$3) FOR UPDATE`,[id,req.user.role,req.user.id]);
     requireThat(row,404,'challenge_not_found');
     await branchAccess(c,req.user,row.branch_id);
-    const target = {confirm:'confirmed',cancel:'cancelled',reverse:'reversed'}[action];
+    const target = nextReceiptStatus(action, row.status, !valid(row));
     if (row.status === target) return row;
-    if (action === 'reverse') {
-      requireThat(row.status === 'confirmed',409,'invalid_transition');
-    } else if (action === 'cancel') {
-      requireThat(['issued','reserved'].includes(row.status),409,'invalid_transition');
-    } else {
-      requireThat(valid(row),410,'challenge_expired');
-      requireThat(row.status === 'reserved',409,'invalid_transition');
+    if (action === 'confirm') {
       requireThat(await one(c,'SELECT account_id FROM entitlements WHERE account_id=$1 AND expires_at>now()',[row.client_id]),
         403,'entitlement_required');
     }

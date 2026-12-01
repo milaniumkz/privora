@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { auth } from './auth.js';
 import { db } from './db.js';
 import { one, requireThat } from './http.js';
+import { catalogBounds } from './rules.js';
 
 export const catalog = Router();
 const categories = ['coffee','beauty','auto'];
@@ -20,9 +21,7 @@ catalog.get('/offers', async (req,res) => {
   const {city,category,bbox} = req.query;
   requireThat(city === undefined || typeof city === 'string', 400, 'invalid_city');
   requireThat(category === undefined || categories.includes(category), 400, 'invalid_category');
-  const bounds = bbox === undefined ? [0,0,1,1] : typeof bbox === 'string' && bbox.split(',').every(x => x.trim()) ? bbox.split(',').map(Number) : [];
-  requireThat(bounds.length === 4 && bounds.every(x => x >= 0 && x <= 1)
-    && bounds[0] <= bounds[2] && bounds[1] <= bounds[3], 400, 'invalid_bbox');
+  const bounds = catalogBounds(bbox);
   const {rows} = await db.query(`SELECT ${fields} ${visible}
     AND ($1::text IS NULL OR b.city_id=$1) AND ($2::text IS NULL OR v.category=$2)
     AND b.x BETWEEN $3 AND $5 AND b.y BETWEEN $4 AND $6 ORDER BY o.id`, [city ?? null,category ?? null,...bounds]);

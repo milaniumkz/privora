@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>M Club · Рабочий кабинет</title>
+<link rel="stylesheet" href="console.css">
+<body>
+<header><img src="logo.svg" alt="M Club"><strong>Рабочий кабинет</strong><button id="logout" hidden>Выйти</button></header>
+<main>
+  <form id="login">
+    <h1>Вход в кабинет</h1>
+    <label>Электронная почта<input name="email" autocomplete="username" type="email" required></label>
+    <label>Пароль<input name="password" autocomplete="current-password" type="password" minlength="12" required></label>
+    <button>Войти</button>
+  </form>
+  <section id="office" hidden>
+    <h1 id="role"></h1>
+    <label id="branch-label">Филиал<select id="branch"></select></label>
+    <section id="actions" aria-label="Операции"></section>
+    <section id="results" hidden><h2 id="result-title">Результат</h2><div id="result"></div></section>
+  </section>
+  <p id="status" role="status"></p>
+</main>
+<script type="module" src="console.js"></script>
+</body>
+</html>

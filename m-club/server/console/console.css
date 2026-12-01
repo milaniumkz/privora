@@ -1,0 +1,21 @@
+:root{font:16px system-ui,sans-serif;color:#17362d;background:#f6f3eb}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0}
+header{display:flex;align-items:center;gap:1rem;padding:1rem max(1rem,calc((100% - 64rem)/2));background:#fff;border-bottom:1px solid #d9ded4}
+header img{width:6.5rem}
+header button{margin-left:auto}
+main{max-width:66rem;margin:auto;padding:1.25rem}
+h1,h2{margin-top:0}
+#login{max-width:28rem;margin:2rem auto}
+#actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr));gap:1rem;margin-top:1rem}
+form,#results{background:#fff;padding:1.25rem;border:1px solid #d9ded4;border-radius:1rem}
+#results{margin-top:1rem;overflow:auto}
+label{display:grid;gap:.25rem;margin:.65rem 0}
+input,select,button{font:inherit;padding:.65rem .8rem;border-radius:.5rem;border:1px solid #788c80;min-height:2.75rem;color:inherit}
+button{background:#244f40;color:white;cursor:pointer}
+button:disabled{opacity:.55;cursor:wait}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #ad7931;outline-offset:2px}
+#status[data-error]{color:#9b2727}
+table{border-collapse:collapse;width:100%;text-align:left}
+td,th{border-bottom:1px solid #d9ded4;padding:.55rem;vertical-align:top;overflow-wrap:anywhere}

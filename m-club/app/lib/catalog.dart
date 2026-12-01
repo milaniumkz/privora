@@ -92,21 +92,39 @@ class ApiCatalog implements Catalog {
   ApiCatalog(this.baseUrl);
   final String baseUrl;
   final _storage = SharedPreferencesAsync();
+  String? _clientToken;
+  String? email;
+  bool get signedIn => _clientToken != null;
   static const _sessionKey = 'mclub.guest-token';
 
   Future<http.Response> _request(
     String method,
     String path, {
     String? token,
+    Json? body,
   }) async {
     final request = http.Request(method, Uri.parse('$baseUrl/v1$path'));
     if (token != null) request.headers['Authorization'] = 'Bearer $token';
+    if (body != null) {
+      request.headers['Content-Type'] = 'application/json';
+      request.body = jsonEncode(body);
+    }
     final client = http.Client();
     try {
       final response = await (() async {
         return http.Response.fromStream(await client.send(request));
       })().timeout(const Duration(seconds: 10));
-      if (response.statusCode >= 400) throw ApiException(response.statusCode);
+      if (response.statusCode >= 400) {
+        String? code;
+        try {
+          code = (jsonDecode(response.body) as Json)['error'] as String?;
+        } on FormatException {
+          // A proxy can return a plain-text error.
+        } on TypeError {
+          // A proxy can return a non-API JSON response.
+        }
+        throw ApiException(response.statusCode, code);
+      }
       return response;
     } finally {
       client.close();
@@ -137,12 +155,81 @@ class ApiCatalog implements Catalog {
     }
   }
 
+  Future<T> _asViewer<T>(Future<T> Function(String) action) {
+    final token = _clientToken;
+    return token == null ? _asGuest(action) : action(token);
+  }
+
+  Future<void> authenticate(
+    String address,
+    String password, {
+    required bool register,
+  }) async {
+    final response = await _request(
+      'POST',
+      register ? '/auth/register' : '/auth/login',
+      body: {'email': address, 'password': password},
+    );
+    final session = jsonDecode(response.body) as Json;
+    final token = session['token'] as String;
+    if (session['role'] != 'client') {
+      await _request('POST', '/auth/logout', token: token);
+      throw const ApiException(403, 'client_required');
+    }
+    _clientToken = token;
+    email = address.trim();
+  }
+
+  Future<void> signOut() async {
+    final token = _clientToken;
+    if (token != null) {
+      try {
+        await _request('POST', '/auth/logout', token: token);
+      } on ApiException catch (error) {
+        if (error.status != 401) rethrow;
+      }
+    }
+    _clientToken = null;
+    email = null;
+  }
+
+  Future<Json> entitlement() => _asViewer((token) async {
+    final response = await _request('GET', '/me/entitlement', token: token);
+    return jsonDecode(response.body) as Json;
+  });
+
+  Future<List<Json>> history() =>
+      _asViewer((token) => _list('/me/redemptions', token: token));
+
+  Future<void> sendSupport(String message) async {
+    await _asViewer(
+      (token) => _request(
+        'POST',
+        '/support',
+        token: token,
+        body: {'message': message},
+      ),
+    );
+  }
+
+  Future<Json> demoReceipt(String code, {required bool reserve}) =>
+      _asViewer((token) async {
+        final operation = reserve ? 'reserve' : 'preview';
+        final response = await _request(
+          'POST',
+          '/redemptions/demo/$operation',
+          token: token,
+          body: {'code': code},
+        );
+        return jsonDecode(response.body) as Json;
+      });
+
   @override
   Future<CatalogData> load() async {
     final lists = await Future.wait([
       _list('/cities'),
       _list('/offers'),
-      _asGuest((token) => _list('/me/favorites', token: token)),
+      _asViewer((token) => _list('/me/favorites', token: token)),
     ]);
     return CatalogData(
       lists[0]
@@ -155,7 +242,7 @@ class ApiCatalog implements Catalog {
 
   @override
   Future<void> setFavorite(String id, bool favorite) async {
-    await _asGuest(
+    await _asViewer(
       (token) => _request(
         favorite ? 'PUT' : 'DELETE',
         '/me/favorites/${Uri.encodeComponent(id)}',
@@ -166,8 +253,9 @@ class ApiCatalog implements Catalog {
 }
 
 class ApiException implements Exception {
-  const ApiException(this.status);
+  const ApiException(this.status, [this.code]);
   final int status;
+  final String? code;
 }
 
 String tenge(int amount) =>

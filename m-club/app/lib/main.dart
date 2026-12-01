@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import 'account_widgets.dart';
 import 'catalog.dart';
 import 'partner_map.dart';
 
@@ -11,7 +12,10 @@ const champagne = Color(0xffecd6a4);
 
 void main() {
   const configured = String.fromEnvironment('MCLUB_API_URL');
-  final local = !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+  const sameOrigin = bool.fromEnvironment('MCLUB_SAME_ORIGIN');
+  final local = kIsWeb && sameOrigin
+      ? Uri.base.origin
+      : !kIsWeb && defaultTargetPlatform == TargetPlatform.android
       ? 'http://10.0.2.2:8080'
       : 'http://127.0.0.1:8080';
   runApp(
@@ -289,12 +293,20 @@ class _ClubShellState extends State<ClubShell> {
             ),
         ],
       ),
-      ClubTab.qr => const PageContent(
+      ClubTab.qr => PageContent(
         children: [
-          SectionHeading(
+          const SectionHeading(
             'QR',
-            'Сканирование будет доступно после подключения касс партнёров.',
+            'Тестовая касса использует текстовые коды.',
           ),
+          if (widget.catalog case final ApiCatalog api)
+            if (api.signedIn)
+              DemoReceiptForm(api: api)
+            else
+              OutlinedButton(
+                onPressed: () => _selectTab(ClubTab.profile),
+                child: const Text('Войти в аккаунт клиента'),
+              ),
         ],
       ),
       ClubTab.saved => PageContent(
@@ -314,9 +326,15 @@ class _ClubShellState extends State<ClubShell> {
           ),
         ],
       ),
-      ClubTab.profile => const PageContent(
+      ClubTab.profile => PageContent(
         children: [
-          SectionHeading('Профиль', 'Вы просматриваете каталог как гость.'),
+          const SectionHeading('Профиль', 'Аккаунт и поддержка M Club.'),
+          if (widget.catalog case final ApiCatalog api)
+            AccountActions(
+              api: api,
+              onSessionChanged: () =>
+                  setState(() => _load = widget.catalog.load()),
+            ),
         ],
       ),
     };

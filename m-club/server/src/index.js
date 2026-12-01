@@ -1,5 +1,8 @@
 import { app } from './server.js';
+import { validateProductionConfig } from './email-auth.js';
 import { db } from './db.js';
+
+validateProductionConfig();
 
 const port = Number(process.env.PORT ?? 8080);
 const host = process.env.MCLUB_HOST ?? '127.0.0.1';

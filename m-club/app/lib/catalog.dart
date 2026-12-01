@@ -37,6 +37,8 @@ class Partner {
     required this.restrictions,
     required this.minimum,
     this.maximumDiscount,
+    this.startsAt,
+    this.endsAt,
     required this.x,
     required this.y,
   });
@@ -56,6 +58,8 @@ class Partner {
     restrictions: json['restrictions'] as String,
     minimum: json['minimum'] as int,
     maximumDiscount: json['maximumDiscount'] as int?,
+    startsAt: DateTime.tryParse(json['startsAt'] as String? ?? ''),
+    endsAt: DateTime.tryParse(json['endsAt'] as String? ?? ''),
     x: (json['x'] as num).toDouble(),
     y: (json['y'] as num).toDouble(),
   );
@@ -73,6 +77,7 @@ class Partner {
   final PartnerCategory category;
   final int percent, minimum;
   final int? maximumDiscount;
+  final DateTime? startsAt, endsAt;
   final double x, y;
 }
 
@@ -160,7 +165,7 @@ class ApiCatalog implements Catalog {
     return token == null ? _asGuest(action) : action(token);
   }
 
-  Future<void> authenticate(
+  Future<String?> authenticate(
     String address,
     String password, {
     required bool register,
@@ -171,6 +176,27 @@ class ApiCatalog implements Catalog {
       body: {'email': address, 'password': password},
     );
     final session = jsonDecode(response.body) as Json;
+    if (session['verificationRequired'] == true) {
+      return session['challengeId'] as String;
+    }
+    await _acceptSession(session, address);
+    return null;
+  }
+
+  Future<void> verifyEmail(
+    String challengeId,
+    String code,
+    String address,
+  ) async {
+    final response = await _request(
+      'POST',
+      '/auth/email/verify',
+      body: {'challengeId': challengeId, 'code': code},
+    );
+    await _acceptSession(jsonDecode(response.body) as Json, address);
+  }
+
+  Future<void> _acceptSession(Json session, String address) async {
     final token = session['token'] as String;
     if (session['role'] != 'client') {
       await _request('POST', '/auth/logout', token: token);
@@ -212,17 +238,27 @@ class ApiCatalog implements Catalog {
     );
   }
 
-  Future<Json> demoReceipt(String code, {required bool reserve}) =>
-      _asViewer((token) async {
-        final operation = reserve ? 'reserve' : 'preview';
-        final response = await _request(
-          'POST',
-          '/redemptions/demo/$operation',
-          token: token,
-          body: {'code': code},
-        );
-        return jsonDecode(response.body) as Json;
-      });
+  late final Future<Json> capabilities = _readCapabilities();
+
+  Future<Json> _readCapabilities() async {
+    final response = await _request('GET', '/capabilities');
+    return jsonDecode(response.body) as Json;
+  }
+
+  Future<Json> receipt(
+    String code, {
+    required bool reserve,
+    required bool commercial,
+  }) => _asViewer((token) async {
+    final operation = reserve ? 'reserve' : 'preview';
+    final response = await _request(
+      'POST',
+      '/redemptions/${commercial ? '' : 'demo/'}$operation',
+      token: token,
+      body: {'code': code},
+    );
+    return jsonDecode(response.body) as Json;
+  });
 
   @override
   Future<CatalogData> load() async {

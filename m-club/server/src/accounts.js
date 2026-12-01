@@ -3,6 +3,7 @@ import { rateLimit } from 'express-rate-limit';
 import { auth, identifier, passwordHash, session, verifyPassword } from './auth.js';
 import { db, transaction } from './db.js';
 import { one, requireThat, text } from './http.js';
+import { beginEmailChallenge, finishEmailChallenge, production } from './email-auth.js';
 
 export const accounts = Router();
 const limit = rateLimit({windowMs:60_000,limit:30,standardHeaders:'draft-8',legacyHeaders:false,
@@ -27,11 +28,12 @@ accounts.post('/auth/guest', limit, async (_req,res) => {
 accounts.post('/auth/register', limit, async (req,res) => {
   const {email,password} = credentials(req.body);
   const hash = await passwordHash(password);
+  const id = identifier();
   const token = await transaction(async c => {
-    const id = identifier();
     await c.query("INSERT INTO accounts (id,email,password_hash,role) VALUES ($1,$2,$3,'client')",[id,email,hash]);
-    return session(c,id);
+    return production() ? null : session(c,id);
   });
+  if (production()) return res.status(202).json(await beginEmailChallenge({id,email}));
   res.status(201).json({token,role:'client'});
 });
 
@@ -39,10 +41,16 @@ const dummyHash = await passwordHash('invalid-login-placeholder');
 
 accounts.post('/auth/login', limit, async (req,res) => {
   const {email,password} = credentials(req.body);
-  const user = await one(db,'SELECT id,password_hash,role FROM accounts WHERE email=$1 AND active',[email]);
+  const user = await one(db,'SELECT id,email,password_hash,role FROM accounts WHERE email=$1 AND active',[email]);
   const valid = await verifyPassword(password,user?.password_hash ?? dummyHash);
   requireThat(user && valid,401,'invalid_credentials');
+  if (production()) return res.status(202).json(await beginEmailChallenge(user));
   res.json({token:await session(db,user.id),role:user.role});
+});
+
+accounts.post('/auth/email/verify', limit, async (req,res) => {
+  requireThat(production(),404,'not_found');
+  res.json(await finishEmailChallenge(req.body?.challengeId,req.body?.code));
 });
 
 accounts.post('/auth/logout', auth(), async (req,res) => {
@@ -51,13 +59,13 @@ accounts.post('/auth/logout', auth(), async (req,res) => {
 });
 
 accounts.get('/me/entitlement', auth(), async (req,res) => {
-  const row = await one(db,'SELECT expires_at AS "expiresAt", expires_at>now() AS active FROM entitlements WHERE account_id=$1',[req.user.id]);
+  const row = await one(db,'SELECT expires_at AS "expiresAt", expires_at>now() AS active FROM entitlements WHERE account_id=$1 AND (NOT $2::boolean OR commercial)',[req.user.id,production()]);
   res.json(row ?? {active:false,expiresAt:null});
 });
 
 accounts.get('/me/redemptions', auth('client'), async (req,res) => {
   const {rows} = await db.query(`SELECT id,branch_id,amount,discount,status,confirmed_at FROM challenges
-    WHERE client_id=$1 AND status IN ('confirmed','reversed') ORDER BY confirmed_at DESC LIMIT 100`,[req.user.id]);
+    WHERE client_id=$1 AND (NOT $2::boolean OR commercial) AND status IN ('confirmed','reversed') ORDER BY confirmed_at DESC LIMIT 100`,[req.user.id,production()]);
   res.json(rows);
 });
 

@@ -295,13 +295,26 @@ class _ClubShellState extends State<ClubShell> {
       ),
       ClubTab.qr => PageContent(
         children: [
-          const SectionHeading(
-            'QR',
-            'Тестовая касса использует текстовые коды.',
-          ),
+          const SectionHeading('QR', 'Скидка у партнёра M Club.'),
           if (widget.catalog case final ApiCatalog api)
             if (api.signedIn)
-              DemoReceiptForm(api: api)
+              FutureBuilder<Json>(
+                future: api.capabilities,
+                builder: (context, snapshot) {
+                  if (snapshot.hasError) {
+                    return const Text(
+                      'Не удалось проверить доступность кассы.',
+                    );
+                  }
+                  if (!snapshot.hasData) return const LinearProgressIndicator();
+                  final commercial = snapshot.data?['commercialQr'] == true;
+                  if (!commercial &&
+                      snapshot.data?['demoRedemptions'] != true) {
+                    return const Text('Касса пока недоступна.');
+                  }
+                  return DemoReceiptForm(api: api, commercial: commercial);
+                },
+              )
             else
               OutlinedButton(
                 onPressed: () => _selectTab(ClubTab.profile),
@@ -539,6 +552,9 @@ class _PartnerPageState extends State<PartnerPage> {
   @override
   Widget build(BuildContext context) {
     final partner = widget.partner;
+    String day(DateTime value) =>
+        MaterialLocalizations.of(context).formatCompactDate(value.toLocal());
+
     return Scaffold(
       appBar: AppBar(
         leading: IconButton(
@@ -592,6 +608,10 @@ class _PartnerPageState extends State<PartnerPage> {
                   ),
                   if (partner.maximumDiscount case final limit?)
                     Text('Максимальная скидка: ${tenge(limit)}'),
+                  if (partner.startsAt case final starts?)
+                    Text('Действует с ${day(starts)}'),
+                  if (partner.endsAt case final ends?)
+                    Text('Действует до ${day(ends)}'),
                   Text(partner.restrictions),
                 ],
               ),

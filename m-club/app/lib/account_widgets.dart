@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
 
 import 'catalog.dart';
 
@@ -8,6 +9,9 @@ String actionError(Object error) {
     'invalid_credentials' =>
       'Проверьте почту и пароль. Для регистрации нужен пароль от 12 символов.',
     'conflict' => 'Аккаунт с этой почтой уже существует.',
+    'invalid_email_code' => 'Код неверен, просрочен или исчерпаны попытки.',
+    'email_delivery_unavailable' =>
+      'Не удалось отправить письмо. Повторите вход позже.',
     'client_required' => 'Для приложения нужен аккаунт клиента.',
     'entitlement_required' => 'Для тестового чека нужно тестовое право.',
     'challenge_expired' => 'Срок действия кода истёк.',
@@ -102,6 +106,8 @@ class SignInDialog extends StatefulWidget {
 class _SignInDialogState extends State<SignInDialog> {
   final _email = TextEditingController();
   final _password = TextEditingController();
+  final _code = TextEditingController();
+  String? _challenge;
   bool _busy = false;
   String? _error;
 
@@ -111,19 +117,27 @@ class _SignInDialogState extends State<SignInDialog> {
       _error = null;
     });
     try {
-      await widget.api.authenticate(
-        _email.text,
-        _password.text,
-        register: register,
-      );
+      final challenge = _challenge;
+      if (challenge != null) {
+        await widget.api.verifyEmail(challenge, _code.text.trim(), _email.text);
+      } else {
+        final nextChallenge = await widget.api.authenticate(
+          _email.text,
+          _password.text,
+          register: register,
+        );
+        if (!mounted) return;
+        if (nextChallenge != null) {
+          _password.clear();
+          setState(() => _challenge = nextChallenge);
+          return;
+        }
+      }
       if (mounted) Navigator.pop(context, true);
     } catch (error) {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _error = actionError(error);
-        });
-      }
+      if (mounted) setState(() => _error = actionError(error));
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -131,6 +145,7 @@ class _SignInDialogState extends State<SignInDialog> {
   void dispose() {
     _email.dispose();
     _password.dispose();
+    _code.dispose();
     super.dispose();
   }
 
@@ -143,16 +158,24 @@ class _SignInDialogState extends State<SignInDialog> {
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          TextField(
-            controller: _email,
-            keyboardType: TextInputType.emailAddress,
-            decoration: const InputDecoration(labelText: 'Электронная почта'),
-          ),
-          TextField(
-            controller: _password,
-            obscureText: true,
-            decoration: const InputDecoration(labelText: 'Пароль'),
-          ),
+          if (_challenge == null) ...[
+            TextField(
+              controller: _email,
+              keyboardType: TextInputType.emailAddress,
+              decoration: const InputDecoration(labelText: 'Электронная почта'),
+            ),
+            TextField(
+              controller: _password,
+              obscureText: true,
+              decoration: const InputDecoration(labelText: 'Пароль'),
+            ),
+          ] else
+            TextField(
+              controller: _code,
+              keyboardType: TextInputType.number,
+              autofillHints: const [AutofillHints.oneTimeCode],
+              decoration: const InputDecoration(labelText: 'Код из письма'),
+            ),
           if (_error != null) Text(_error!),
         ],
       ),
@@ -161,13 +184,14 @@ class _SignInDialogState extends State<SignInDialog> {
           onPressed: _busy ? null : () => Navigator.pop(context),
           child: const Text('Отмена'),
         ),
-        TextButton(
-          onPressed: _busy ? null : () => _submit(register: true),
-          child: const Text('Регистрация'),
-        ),
+        if (_challenge == null)
+          TextButton(
+            onPressed: _busy ? null : () => _submit(register: true),
+            child: const Text('Регистрация'),
+          ),
         FilledButton(
           onPressed: _busy ? null : () => _submit(register: false),
-          child: const Text('Войти'),
+          child: Text(_challenge == null ? 'Войти' : 'Подтвердить'),
         ),
       ],
     ),
@@ -294,8 +318,13 @@ class _SupportDialogState extends State<SupportDialog> {
 }
 
 class DemoReceiptForm extends StatefulWidget {
-  const DemoReceiptForm({super.key, required this.api});
+  const DemoReceiptForm({
+    super.key,
+    required this.api,
+    required this.commercial,
+  });
   final ApiCatalog api;
+  final bool commercial;
 
   @override
   State<DemoReceiptForm> createState() => _DemoReceiptFormState();
@@ -313,9 +342,10 @@ class _DemoReceiptFormState extends State<DemoReceiptForm> {
       _error = null;
     });
     try {
-      final receipt = await widget.api.demoReceipt(
+      final receipt = await widget.api.receipt(
         _code.text.trim(),
         reserve: reserve,
+        commercial: widget.commercial,
       );
       if (mounted) setState(() => _receipt = receipt);
     } catch (error) {
@@ -323,6 +353,16 @@ class _DemoReceiptFormState extends State<DemoReceiptForm> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _scan() async {
+    final code = await Navigator.of(context).push<String>(
+      MaterialPageRoute(builder: (context) => const _QrScannerPage()),
+    );
+    if (!mounted || code == null) return;
+    _code.text = code;
+    setState(() => _receipt = null);
+    await _fetch();
   }
 
   @override
@@ -337,11 +377,19 @@ class _DemoReceiptFormState extends State<DemoReceiptForm> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (widget.commercial)
+          FilledButton.icon(
+            onPressed: _busy ? null : _scan,
+            icon: const Icon(Icons.qr_code_scanner),
+            label: const Text('Сканировать QR'),
+          ),
         TextField(
           controller: _code,
           enabled: !_busy,
-          decoration: const InputDecoration(
-            labelText: 'Текстовый код тестовой кассы',
+          decoration: InputDecoration(
+            labelText: widget.commercial
+                ? 'Код чека вручную'
+                : 'Текстовый код тестовой кассы',
           ),
           onChanged: (_) => setState(() {
             _receipt = null;
@@ -368,10 +416,46 @@ class _DemoReceiptFormState extends State<DemoReceiptForm> {
           if (receipt['status'] == 'reserved')
             const Text('Ожидаем подтверждения кассира.'),
           if (receipt['status'] == 'confirmed')
-            const Text('Тестовая скидка подтверждена.'),
+            Text(
+              widget.commercial
+                  ? 'Скидка подтверждена.'
+                  : 'Тестовая скидка подтверждена.',
+            ),
         ],
         if (_error != null) Text(_error!),
       ],
     );
   }
+}
+
+class _QrScannerPage extends StatefulWidget {
+  const _QrScannerPage();
+
+  @override
+  State<_QrScannerPage> createState() => _QrScannerPageState();
+}
+
+class _QrScannerPageState extends State<_QrScannerPage> {
+  var _handled = false;
+  final _format = RegExp(r'^mclub:v1:([A-Za-z0-9_-]{24})$');
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Сканирование QR')),
+    body: MobileScanner(
+      errorBuilder: (context, error) => const Center(
+        child: Text('Камера недоступна. Вернитесь и введите код вручную.'),
+      ),
+      onDetect: (capture) {
+        if (_handled) return;
+        for (final barcode in capture.barcodes) {
+          final code = _format.firstMatch(barcode.rawValue ?? '')?.group(1);
+          if (code == null) continue;
+          _handled = true;
+          Navigator.pop(context, code);
+          return;
+        }
+      },
+    ),
+  );
 }

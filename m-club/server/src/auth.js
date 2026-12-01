@@ -15,9 +15,11 @@ export async function verifyPassword(password, hash) {
   return timingSafeEqual(Buffer.from(actual), Buffer.from(hash));
 }
 
-export async function session(connection, id) {
+export async function session(connection, id, assured = false) {
   const token = randomBytes(32).toString('base64url');
-  await connection.query('INSERT INTO sessions (token_hash,account_id) VALUES ($1,$2)', [tokenHash(token), id]);
+  await connection.query(`INSERT INTO sessions (token_hash,account_id,email_assured,expires_at)
+    SELECT $1,id,$3,now()+CASE WHEN role IN ('owner','cashier','admin') THEN interval '12 hours' ELSE interval '30 days' END
+    FROM accounts WHERE id=$2`, [tokenHash(token), id, assured]);
   return token;
 }
 
@@ -27,7 +29,9 @@ export function auth(...roles) {
     if (!token) return res.status(401).json({error:'authentication_required'});
     const { rows: [user] } = await db.query(
       `SELECT a.id,a.role FROM sessions s JOIN accounts a ON a.id=s.account_id
-       WHERE s.token_hash=$1 AND s.expires_at>now() AND a.active`, [tokenHash(token)]);
+       WHERE s.token_hash=$1 AND s.expires_at>now() AND a.active
+         AND (NOT $2::boolean OR a.role='guest' OR (a.email_verified_at IS NOT NULL AND s.email_assured))`,
+       [tokenHash(token),process.env.NODE_ENV === 'production']);
     if (!user) return res.status(401).json({error:'invalid_session'});
     if (roles.length && !roles.includes(user.role)) return res.status(403).json({error:'forbidden'});
     req.user = user;

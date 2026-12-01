@@ -8,6 +8,7 @@ const result = document.querySelector('#result');
 const logout = document.querySelector('#logout');
 const roleNames = { admin: 'Администратор', owner: 'Владелец партнёра', cashier: 'Кассир' };
 let token;
+let challengeId;
 
 async function api(path, method = 'GET', body) {
   const response = await fetch('/v1' + path, {
@@ -20,7 +21,7 @@ async function api(path, method = 'GET', body) {
   return data;
 }
 
-const field = (name, label, type = 'text', options) => ({ name, label, type, options });
+const field = (name, label, type = 'text', options, optional = false) => ({ name, label, type, options, optional });
 const id = field('id', 'Идентификатор');
 const reason = field('reason', 'Причина');
 const active = field('active', 'Доступность', 'boolean', ['true','false']);
@@ -50,11 +51,16 @@ const adminActions = [
   action('Выдать тестовое право','PUT',d => '/admin/demo-entitlements/' + url(d.id),id,field('days','Дней','number'),reason),
 ];
 
-function managementActions(role) {
+function managementActions(role, commercial) {
   const createOffer = action('Создать версию оффера','POST',d => current() + '/offers/' + url(d.id) + '/versions',
     id,field('category','Категория','text',['coffee','beauty','auto']),field('description','Описание'),
     field('terms','Условия'),field('restrictions','Ограничения'),
-    field('image','Фото','text',['coffee.jpg','spa.jpg','auto.jpg']),field('percent','Скидка, %','number'),field('minimum','Минимальный чек, ₸','number'));
+    field('image','Фото','text',['coffee.jpg','spa.jpg','auto.jpg']),field('percent','Скидка, %','number'),field('minimum','Минимальный чек, ₸','number'),
+    field('maximumDiscount','Максимальная скидка, ₸','number',undefined,true),
+    field('startsAt','Начало периода (с часовым поясом)','text',undefined,true),
+    field('endsAt','Конец периода (с часовым поясом)','text',undefined,true),
+    field('totalLimit','Лимит для всех клиентов','number',undefined,true),
+    field('clientLimit','Лимит на клиента','number',undefined,true));
   return [
     scoped('Офферы филиала','GET','/offers'),
     {...createOffer,scoped:true},
@@ -68,19 +74,22 @@ function managementActions(role) {
     scoped('Отчёт','GET','/reports'),
     scoped('Заявки филиала','GET','/campaigns'),
     scoped('Подать заявку','POST','/campaigns',[field('title','Название')]),
-    action('Сторно тестового чека','POST',d => '/partner/demo-challenges/' + url(d.id) + '/reverse',id,reason),
+    action('Сторно чека','POST',d => '/partner/' + (commercial ? 'qr-challenges' : 'demo-challenges') + '/' + url(d.id) + '/reverse',id,reason),
   ];
 }
 
-const cashierActions = [
+const cashierActions = (commercial) => {
+  const endpoint = commercial ? 'qr-challenges' : 'demo-challenges';
+  return [
   scoped('Опубликованные офферы','GET','/offers'),
-  scoped('Тестовые чеки','GET','/demo-challenges'),
-  scoped('Создать тестовый чек','POST','/demo-challenges',[
+  scoped('Чеки','GET','/' + endpoint),
+  scoped(commercial ? 'Создать QR' : 'Создать тестовый чек','POST','/' + endpoint,[
     field('offerId','Идентификатор оффера'),field('receipt','Номер чека'),field('amount','Сумма, ₸','number'),
   ]),
-  action('Подтвердить чек','POST',d => '/partner/demo-challenges/' + url(d.id) + '/confirm',id),
-  action('Отменить чек','POST',d => '/partner/demo-challenges/' + url(d.id) + '/cancel',id),
+  action('Подтвердить чек','POST',d => '/partner/' + endpoint + '/' + url(d.id) + '/confirm',id),
+  action('Отменить чек','POST',d => '/partner/' + endpoint + '/' + url(d.id) + '/cancel',id),
 ];
+};
 
 function showStatus(message, error = false) {
   status.textContent = message;
@@ -108,7 +117,18 @@ function showResult(title, data) {
   const body = table.createTBody();
   for (const row of rows) {
     const entry = body.insertRow();
-    for (const column of columns) entry.insertCell().textContent = row[column] ?? '—';
+    for (const column of columns) {
+      const cell = entry.insertCell();
+      if (column === 'qrImage' && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(row[column])) {
+        const image = document.createElement('img');
+        image.alt = 'QR-код чека';
+        image.width = image.height = 240;
+        image.src = row[column];
+        cell.append(image);
+      } else {
+        cell.textContent = row[column] ?? '—';
+      }
+    }
   }
   result.append(table);
 }
@@ -124,7 +144,7 @@ function createForm(definition) {
     const input = document.createElement(spec.options ? 'select' : 'input');
     input.name = spec.name;
     input.setAttribute('aria-label', spec.label);
-    input.required = true;
+    input.required = !spec.optional;
     if (spec.options) {
       for (const value of spec.options) input.add(new Option(value,value));
     } else {
@@ -146,6 +166,10 @@ function createForm(definition) {
     try {
       const values = Object.fromEntries(new FormData(form));
       for (const spec of definition.fields) {
+        if (spec.optional && values[spec.name] === '') {
+          delete values[spec.name];
+          continue;
+        }
         if (['number','decimal'].includes(spec.type)) values[spec.name] = Number(values[spec.name]);
         if (spec.type === 'boolean') values[spec.name] = values[spec.name] === 'true';
       }
@@ -164,8 +188,9 @@ function createForm(definition) {
 async function openOffice(role) {
   const branches = await api('/partner/branches');
   branch.replaceChildren(...branches.map(row => new Option(row.name + ' · ' + row.id,row.id)));
-  const definitions = role === 'cashier' ? cashierActions
-    : [...(role === 'admin' ? adminActions : []), ...managementActions(role)];
+  const {commercialQr,demoRedemptions} = await api('/capabilities');
+  const definitions = role === 'cashier' ? cashierActions(commercialQr)
+    : [...(role === 'admin' ? adminActions.filter(action => demoRedemptions || action.title !== 'Выдать тестовое право') : []), ...managementActions(role, commercialQr)];
   actions.replaceChildren(...definitions.map(createForm));
   document.querySelector('#role').textContent = roleNames[role];
   login.reset();
@@ -178,7 +203,32 @@ login.onsubmit = async event => {
   const button = login.querySelector('button');
   button.disabled = true;
   try {
-    const session = await api('/auth/login','POST',Object.fromEntries(new FormData(login)));
+    const data = Object.fromEntries(new FormData(login));
+    const session = challengeId
+      ? await api('/auth/email/verify','POST',{challengeId,code:data.code})
+      : await api('/auth/login','POST',{email:data.email,password:data.password});
+    if (session.verificationRequired) {
+      challengeId = session.challengeId;
+      for (const name of ['email','password']) {
+        const input = login.elements[name];
+        input.disabled = input.closest('label').hidden = true;
+      }
+      login.elements.password.value = '';
+      login.elements.code.required = true;
+      login.elements.code.closest('label').hidden = false;
+      login.elements.code.focus();
+      button.textContent = 'Подтвердить';
+      showStatus('Введите код из письма.');
+      return;
+    }
+    challengeId = undefined;
+    for (const name of ['email','password']) {
+      const input = login.elements[name];
+      input.disabled = input.closest('label').hidden = false;
+    }
+    login.elements.code.required = false;
+    login.elements.code.closest('label').hidden = true;
+    button.textContent = 'Войти';
     token = session.token;
     if (!Object.hasOwn(roleNames,session.role)) {
       await api('/auth/logout','POST');

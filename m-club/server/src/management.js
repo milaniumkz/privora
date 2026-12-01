@@ -119,15 +119,26 @@ management.post('/partner/branches/:branch/offers/:offer/versions', owner, async
   const offer = slug(req.params.offer);
   requireThat(['coffee','beauty','auto'].includes(b.category),400,'invalid_category');
   requireThat(['coffee.jpg','spa.jpg','auto.jpg'].includes(b.image),400,'invalid_image');
+  const parseTime = value => {
+    if (value == null) return null;
+    requireThat(typeof value === 'string'
+      && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.test(value)
+      && Number.isFinite(Date.parse(value)),400,'invalid_offer_time');
+    return new Date(value);
+  };
+  const startsAt = parseTime(b.startsAt);
+  const endsAt = parseTime(b.endsAt);
+  requireThat(!startsAt || !endsAt || startsAt < endsAt,400,'invalid_offer_window');
+  const limit = value => value == null ? null : integer(value,1,100000000);
   const row = await transaction(async c => {
     const branch = await branchAccess(c,req.user,req.params.branch);
     await c.query('INSERT INTO offers VALUES ($1,$2) ON CONFLICT DO NOTHING',[offer,branch.id]);
     requireThat(await one(c,'SELECT id FROM offers WHERE id=$1 AND branch_id=$2',[offer,branch.id]),409,'offer_conflict');
     const version = await one(c,`INSERT INTO offer_versions
-      (offer_id,category,description,terms,restrictions,image,percent,minimum,maximum_discount)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id,status`,[offer,b.category,text(b.description),text(b.terms,2000),
+      (offer_id,category,description,terms,restrictions,image,percent,minimum,maximum_discount,starts_at,ends_at,total_limit,client_limit)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id,status`,[offer,b.category,text(b.description),text(b.terms,2000),
       text(b.restrictions,2000),b.image,integer(b.percent,1,100),integer(b.minimum,0,100000000),
-      b.maximumDiscount == null ? null : integer(b.maximumDiscount,1,100000000)]);
+      limit(b.maximumDiscount),startsAt,endsAt,limit(b.totalLimit),limit(b.clientLimit)]);
     await audit(c,req.user,'offer.created',version.id);
     return version;
   });
@@ -177,7 +188,7 @@ management.get('/partner/branches/:branch/reports', owner, async (req,res) => {
   const report = await one(db,`SELECT count(*) FILTER (WHERE status='confirmed')::int AS confirmed,
     count(*) FILTER (WHERE status='reversed')::int AS reversed,
     coalesce(sum(discount) FILTER (WHERE status='confirmed'),0)::text AS savings
-    FROM challenges WHERE branch_id=$1 AND confirmed_at >= $2::date AND confirmed_at < $3::date`,[branch.id,after,before]);
+    FROM challenges WHERE branch_id=$1 AND (NOT $4::boolean OR commercial) AND confirmed_at >= $2::date AND confirmed_at < $3::date`,[branch.id,after,before,process.env.NODE_ENV === 'production']);
   if (req.query.format === 'csv') {
     res.attachment('redemptions.csv').type('text/csv')
       .send(`confirmed,reversed,savings\n${report.confirmed},${report.reversed},${report.savings}\n`);

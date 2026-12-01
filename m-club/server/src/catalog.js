@@ -8,8 +8,8 @@ export const catalog = Router();
 const categories = ['coffee','beauty','auto'];
 const visible = `FROM offers o JOIN offer_versions v ON v.offer_id=o.id
   JOIN branches b ON b.id=o.branch_id JOIN organizations p ON p.id=b.organization_id
-  WHERE v.status='published' AND b.active AND p.active`;
-const fields = `o.id,v.category,v.description,v.terms,v.restrictions,v.image,v.percent,v.minimum,v.maximum_discount AS "maximumDiscount",
+  WHERE v.status='published' AND v.schedule_span @> now() AND b.active AND p.active`;
+const fields = `o.id,v.category,v.description,v.terms,v.restrictions,v.image,v.percent,v.minimum,v.maximum_discount AS "maximumDiscount",v.starts_at AS "startsAt",v.ends_at AS "endsAt",
   b.id AS "branchId",b.name,b.city_id AS "cityId",b.address,b.hours,b.phone,
   b.x::float,b.y::float`;
 

@@ -137,6 +137,22 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '202':
+          description: Ожидается подтверждение по электронной почте
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - verificationRequired
+                - challengeId
+                properties:
+                  verificationRequired:
+                    type: boolean
+                    const: true
+                  challengeId:
+                    type: string
+                    format: uuid
       requestBody:
         required: true
         content:
@@ -159,6 +175,22 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+        '202':
+          description: Ожидается подтверждение по электронной почте
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - verificationRequired
+                - challengeId
+                properties:
+                  verificationRequired:
+                    type: boolean
+                    const: true
+                  challengeId:
+                    type: string
+                    format: uuid
       requestBody:
         required: true
         content:
@@ -775,6 +807,26 @@ paths:
                   type: integer
                 maximumDiscount:
                   type: integer
+                startsAt:
+                  type:
+                  - string
+                  - 'null'
+                  format: date-time
+                endsAt:
+                  type:
+                  - string
+                  - 'null'
+                  format: date-time
+                totalLimit:
+                  type:
+                  - integer
+                  - 'null'
+                  minimum: 1
+                clientLimit:
+                  type:
+                  - integer
+                  - 'null'
+                  minimum: 1
               required:
               - category
               - description
@@ -1365,6 +1417,285 @@ paths:
                   type: string
               required:
               - reason
+  /v1/auth/email/verify:
+    post:
+      summary: Подтвердить код из письма в коммерческом режиме
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - challengeId
+              - code
+              properties:
+                challengeId:
+                  type: string
+                  format: uuid
+                code:
+                  type: string
+                  pattern: ^[0-9]{8}$
+      responses:
+        '200':
+          description: Сессия подтверждена
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '401':
+          description: Код неверен или просрочен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v1/capabilities:
+    get:
+      summary: Доступные режимы кассы
+      responses:
+        '200':
+          description: Возможности сервера
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - commercialQr
+                - demoRedemptions
+                properties:
+                  commercialQr:
+                    type: boolean
+                  demoRedemptions:
+                    type: boolean
+  /v1/partner/branches/{branch}/qr-challenges:
+    post:
+      summary: Выпустить QR и код коммерческого чека
+      responses:
+        '201':
+          description: Создано
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Receipt'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                    expiresAt:
+                      type: string
+                      format: date-time
+                    qrImage:
+                      type: string
+                      description: PNG QR как data URL
+                  required:
+                  - code
+                  - expiresAt
+                  - qrImage
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: cashier.'
+      parameters:
+      - name: branch
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                offerId:
+                  type: string
+                receipt:
+                  type: string
+                amount:
+                  type: integer
+              required:
+              - offerId
+              - receipt
+              - amount
+    get:
+      summary: Коммерческие операции кассира
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Receipt'
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: cashier.'
+      parameters:
+      - name: branch
+        in: path
+        required: true
+        schema:
+          type: string
+  /v1/redemptions/preview:
+    post:
+      summary: Проверить коммерческую скидку
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: client.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                code:
+                  type: string
+              required:
+              - code
+  /v1/redemptions/reserve:
+    post:
+      summary: Зарезервировать коммерческий чек
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: client.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                code:
+                  type: string
+              required:
+              - code
+  /v1/partner/qr-challenges/{id}/confirm:
+    post:
+      summary: Подтвердить коммерческий чек
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: cashier.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  /v1/partner/qr-challenges/{id}/cancel:
+    post:
+      summary: Отменить коммерческий чек
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: cashier.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  /v1/partner/qr-challenges/{id}/reverse:
+    post:
+      summary: Выполнить сторно тестового чека
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: owner, admin.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+              required:
+              - reason
 components:
   securitySchemes:
     bearer:
@@ -1411,7 +1742,9 @@ components:
         minimum:
           type: integer
         maximumDiscount:
-          type: [integer, "null"]
+          type:
+          - integer
+          - 'null'
         address:
           type: string
         hours:
@@ -1426,6 +1759,16 @@ components:
           type: number
           minimum: 0
           maximum: 1
+        startsAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        endsAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
       required:
       - id
       - branchId
@@ -1444,6 +1787,8 @@ components:
       - phone
       - x
       - y
+      - startsAt
+      - endsAt
     Credentials:
       type: object
       properties:

@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
 import { after, before, test } from 'node:test';
 import { identifier, passwordHash } from '../src/auth.js';
 import { db, transaction } from '../src/db.js';
 import { app } from '../src/server.js';
+import jsQR from 'jsqr';
+import { PNG } from 'pngjs';
 
 let server, base, admin;
 const unique = randomUUID();
@@ -88,7 +90,8 @@ test('branch scopes, offer moderation, test checkout, reports and reversal', asy
 
   const offer = await api(`/partner/branches/${branchId}/offers/${offerId}/versions`,{method:'POST',token:owner,status:201,
     body:{category:'beauty',description:'Test offer',terms:'Test terms',restrictions:'Test restrictions',
-      image:'spa.jpg',percent:15,minimum:5000,maximumDiscount:1500}});
+      image:'spa.jpg',percent:15,minimum:5000,maximumDiscount:1500,
+      startsAt:'2020-01-01T00:00:00Z',endsAt:'2099-01-01T00:00:00Z',totalLimit:2,clientLimit:1}});
   await api('/offers/' + offerId,{status:404});
   await api(`/partner/offer-versions/${offer.id}/submit`,{method:'POST',token:owner,status:204});
   await api(`/admin/offer-versions/${offer.id}/moderate`,{method:'POST',token:owner,body:{status:'published',reason:'Test'},status:403});
@@ -96,6 +99,19 @@ test('branch scopes, offer moderation, test checkout, reports and reversal', asy
   const published = await api('/offers/' + offerId);
   assert.equal(published.percent,15);
   assert.equal(published.maximumDiscount,1500);
+  const futureOfferId = offerId + '-future';
+  const futureOffer = await api(`/partner/branches/${branchId}/offers/${futureOfferId}/versions`,{
+    method:'POST',token:owner,status:201,body:{
+      category:'beauty',description:'Future offer',terms:'Test',restrictions:'Test',
+      image:'spa.jpg',percent:15,minimum:0,startsAt:'2099-01-01T00:00:00Z',
+    }});
+  await api(`/partner/offer-versions/${futureOffer.id}/submit`,{method:'POST',token:owner,status:204});
+  await api(`/admin/offer-versions/${futureOffer.id}/moderate`,{
+    method:'POST',token:admin,body:{status:'published',reason:'Test'},status:204});
+  await api('/offers/' + futureOfferId,{status:404});
+  await api(`/partner/branches/${branchId}/demo-challenges`,{
+    method:'POST',token:cashier,body:{offerId:futureOfferId,receipt:unique + '-future',amount:12000},status:404});
+
 
   const client = (await api('/auth/register',{method:'POST',body:{email:email('client'),password},status:201})).token;
   const {id:clientId} = await api('/me',{token:client});
@@ -133,6 +149,34 @@ test('branch scopes, offer moderation, test checkout, reports and reversal', asy
 
   const unfinished = await api(`/partner/branches/${branchId}/demo-challenges`,{
     method:'POST',token:cashier,body:{offerId,receipt:unique + '-2',amount:12000},status:201});
+  const limitError = await api('/redemptions/demo/reserve',{method:'POST',token:client,body:{code:unfinished.code},status:409});
+  assert.equal(limitError.error,'client_limit_reached');
+  process.env.MCLUB_REAL_REDEMPTIONS = '1';
+  try {
+    const issue = () => api(`/partner/branches/${branchId}/qr-challenges`,{
+      method:'POST',token:cashier,body:{offerId,receipt:unique + '-live',amount:12000},status:201});
+    const [real,retry] = await Promise.all([issue(),issue()]);
+    assert.deepEqual(retry,real);
+    assert.match(real.qrImage,/^data:image\/png;base64,iVBORw0KGgo/);
+    const png = PNG.sync.read(Buffer.from(real.qrImage.split(',')[1],'base64'));
+    assert.equal(jsQR(new Uint8ClampedArray(png.data),png.width,png.height)?.data,'mclub:v1:' + real.code);
+    await api('/redemptions/demo/preview',{method:'POST',token:client,body:{code:real.code},status:404});
+    await api('/redemptions/preview',{method:'POST',token:client,body:{code:real.code},status:403});
+    const member = (await api('/auth/register',{method:'POST',body:{email:email('member'),password},status:201})).token;
+    const {id:memberId} = await api('/me',{token:member});
+    await db.query("INSERT INTO entitlements (account_id,expires_at,commercial) VALUES ($1,now()+interval '1 day',true)",[memberId]);
+    await api('/redemptions/reserve',{method:'POST',token:member,body:{code:real.code}});
+    const confirmed = await api(`/partner/qr-challenges/${real.id}/confirm`,{method:'POST',token:cashier});
+    assert.equal(confirmed.status,'confirmed');
+    assert.equal(confirmed.discount,1500);
+    const overCapacity = await api(`/partner/branches/${branchId}/qr-challenges`,{
+      method:'POST',token:cashier,body:{offerId,receipt:unique + '-over',amount:12000},status:201});
+    const full = await api('/redemptions/reserve',{method:'POST',token:member,body:{code:overCapacity.code},status:409});
+    assert.equal(full.error,'offer_limit_reached');
+  } finally {
+    delete process.env.MCLUB_REAL_REDEMPTIONS;
+  }
+
   await api(`/admin/partners/${partnerId}`,{method:'PATCH',token:admin,
     body:{active:false,reason:'Test'},status:204});
   await api('/offers/' + offerId,{status:404});
@@ -141,4 +185,35 @@ test('branch scopes, offer moderation, test checkout, reports and reversal', asy
   await api(`/partner/branches/${branchId}/staff/${cashierAccount.id}`,{method:'DELETE',token:owner,
     body:{reason:'Test'},status:204});
   assert.deepEqual(await api('/partner/branches',{token:cashier}),[]);
+});
+
+test('commercial authentication requires email assurance and rejects OTP replay', async () => {
+  const previous = process.env.NODE_ENV;
+  const {id} = await api('/me',{token:admin});
+  const code = '00426001';
+  process.env.NODE_ENV = 'production';
+  process.env.MCLUB_EMAIL_CODE_KEY = 'integration-test-only-email-test-key';
+  async function fixture() {
+    const challengeId = randomUUID();
+    const hash = createHmac('sha256',process.env.MCLUB_EMAIL_CODE_KEY)
+      .update(challengeId + ':' + code).digest('hex');
+    await db.query('INSERT INTO email_challenges (id,account_id,code_hash) VALUES ($1,$2,$3)',[challengeId,id,hash]);
+    return challengeId;
+  }
+  const verify = (challengeId,value,status) => api('/auth/email/verify',
+    {method:'POST',body:{challengeId,code:value},status});
+  try {
+    await api('/me',{token:admin,status:401});
+    const locked = await fixture();
+    for (let attempt = 0; attempt < 5; attempt++) await verify(locked,'00000000',401);
+    await verify(locked,code,401);
+    const fresh = await fixture();
+    const results = await Promise.all([verify(fresh,'00000000',401),verify(fresh,code,200)]);
+    assert.equal((await api('/me',{token:results[1].token})).role,'admin');
+    await verify(fresh,code,401);
+  } finally {
+    delete process.env.MCLUB_EMAIL_CODE_KEY;
+    if (previous === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previous;
+  }
 });

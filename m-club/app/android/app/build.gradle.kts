@@ -4,6 +4,15 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
+val releaseStore = providers.environmentVariable("MCLUB_ANDROID_KEYSTORE")
+val releaseStorePassword = providers.environmentVariable("MCLUB_ANDROID_KEYSTORE_PASSWORD")
+val releaseAlias = providers.environmentVariable("MCLUB_ANDROID_KEY_ALIAS")
+val releaseKeyPassword = providers.environmentVariable("MCLUB_ANDROID_KEY_PASSWORD")
+val releaseSigning = listOf(releaseStore, releaseStorePassword, releaseAlias, releaseKeyPassword)
+require(releaseSigning.none { it.isPresent } || releaseSigning.all { it.isPresent }) {
+    "Configure all four MCLUB_ANDROID signing variables."
+}
+
 android {
     namespace = "kz.milanium.m_club"
     compileSdk = flutter.compileSdkVersion
@@ -29,11 +38,18 @@ android {
         versionName = flutter.versionName
     }
 
+    if (releaseSigning.all { it.isPresent }) {
+        signingConfigs.create("release") {
+            storeFile = file(releaseStore.get())
+            storePassword = releaseStorePassword.get()
+            keyAlias = releaseAlias.get()
+            keyPassword = releaseKeyPassword.get()
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 }

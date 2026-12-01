@@ -8,6 +8,13 @@ import { redemptions } from './redemptions.js';
 
 export const app = express();
 app.disable('x-powered-by');
+const trustedProxies = process.env.MCLUB_TRUST_PROXY?.split(',').map(value => value.trim()).filter(Boolean);
+if (trustedProxies?.length) {
+  if (trustedProxies.some(value => ['*','true','0.0.0.0/0','::/0'].includes(value))) {
+    throw new Error('MCLUB_TRUST_PROXY must list only known proxy addresses or subnets');
+  }
+  app.set('trust proxy', trustedProxies);
+}
 app.use((req,res,next) => {
   res.set({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'});
   const origin = req.get('origin');
@@ -21,7 +28,7 @@ app.use((req,res,next) => {
 });
 app.use(express.json({limit:'16kb'}));
 app.use('/console', (_req,res,next) => {
-  res.set('Content-Security-Policy', "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  res.set('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   next();
 }, express.static(fileURLToPath(new URL('../console/', import.meta.url))));
 app.use('/v1',catalog,accounts,management,redemptions);

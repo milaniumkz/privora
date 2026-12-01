@@ -76,3 +76,25 @@ CREATE TABLE IF NOT EXISTS audit (
   actor_id uuid NOT NULL REFERENCES accounts, action text NOT NULL, target text NOT NULL,
   reason text, created_at timestamptz NOT NULL DEFAULT now()
 );
+
+ALTER TABLE offer_versions
+  ADD COLUMN IF NOT EXISTS starts_at timestamptz,
+  ADD COLUMN IF NOT EXISTS ends_at timestamptz,
+  ADD COLUMN IF NOT EXISTS total_limit integer CHECK (total_limit > 0),
+  ADD COLUMN IF NOT EXISTS client_limit integer CHECK (client_limit > 0),
+  ADD COLUMN IF NOT EXISTS schedule_span tstzrange GENERATED ALWAYS AS (tstzrange(starts_at, ends_at, '[)')) STORED;
+CREATE INDEX IF NOT EXISTS challenges_offer_usage ON challenges (version_id, status, client_id);
+
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS email_verified_at timestamptz;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS email_assured boolean NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS email_challenges (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES accounts ON DELETE CASCADE,
+  code_hash text NOT NULL,
+  expires_at timestamptz NOT NULL DEFAULT now() + interval '10 minutes',
+  attempts integer NOT NULL DEFAULT 0 CHECK (attempts BETWEEN 0 AND 5)
+);
+CREATE INDEX IF NOT EXISTS email_challenges_account ON email_challenges (account_id);
+
+ALTER TABLE challenges ADD COLUMN IF NOT EXISTS commercial boolean NOT NULL DEFAULT false;
+ALTER TABLE entitlements ADD COLUMN IF NOT EXISTS commercial boolean NOT NULL DEFAULT false;

@@ -1,5 +1,6 @@
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes } from 'node:crypto';
 import { Router } from 'express';
+import QRCode from 'qrcode';
 import { rateLimit } from 'express-rate-limit';
 import { auth, identifier, tokenHash } from './auth.js';
 import { db, transaction } from './db.js';
@@ -9,9 +10,26 @@ import { checkCashierAction, nextReceiptStatus, priceReceipt } from './rules.js'
 
 export const redemptions = Router();
 const demo = (req,res,next) => {
-  if (process.env.MCLUB_DEMO_REDEMPTIONS !== '1') return res.status(404).json({error:'demo_disabled'});
+  if (process.env.NODE_ENV === 'production' || process.env.MCLUB_DEMO_REDEMPTIONS !== '1') return res.status(404).json({error:'demo_disabled'});
   next();
 };
+const commercialEnabled = () => process.env.NODE_ENV === 'production'
+  || process.env.MCLUB_REAL_REDEMPTIONS === '1';
+const channel = (req,res,next) => {
+  req.commercial = !/^\/(?:redemptions\/demo\/|partner\/(?:branches\/[^/]+\/)?demo-challenges(?:\/|$))/.test(req.path);
+  if (!req.commercial) return demo(req,res,next);
+  if (!commercialEnabled()) return res.status(404).json({error:'redemptions_disabled'});
+  next();
+};
+
+redemptions.get('/capabilities', (_req,res) => res.json({
+  commercialQr:commercialEnabled(),
+  demoRedemptions:process.env.NODE_ENV !== 'production' && process.env.MCLUB_DEMO_REDEMPTIONS === '1',
+}));
+
+const localQrKey = randomBytes(32);
+const commercialCode = id => createHmac('sha256', process.env.MCLUB_QR_KEY ?? localQrKey)
+  .update('mclub:receipt:' + id).digest().subarray(0,18).toString('base64url');
 const attempts = rateLimit({windowMs:60_000,limit:40,message:{error:'too_many_requests'}});
 const summary = row => ({id:row.id,status:row.status,amount:row.amount,discount:row.discount,total:row.amount-row.discount});
 const valid = row => row && row.expires_at.getTime() > Date.now();
@@ -21,8 +39,8 @@ redemptions.put('/admin/demo-entitlements/:id', demo, auth('admin'), async (req,
   await transaction(async c => {
     const account = await one(c,"SELECT id FROM accounts WHERE id::text=$1 AND role='client'",[req.params.id]);
     requireThat(account,404,'account_not_found');
-    await c.query(`INSERT INTO entitlements VALUES ($1,now()+($2*interval '1 day'))
-      ON CONFLICT (account_id) DO UPDATE SET expires_at=EXCLUDED.expires_at`,[account.id,days]);
+    await c.query(`INSERT INTO entitlements (account_id,expires_at) VALUES ($1,now()+($2*interval '1 day'))
+      ON CONFLICT (account_id) DO UPDATE SET expires_at=EXCLUDED.expires_at WHERE NOT entitlements.commercial`,[account.id,days]);
     await audit(c,req.user,'entitlement.demo_granted',account.id,text(req.body.reason));
   });
   res.sendStatus(204);
@@ -30,10 +48,10 @@ redemptions.put('/admin/demo-entitlements/:id', demo, auth('admin'), async (req,
 
 redemptions.get('/me', auth(), (req,res) => res.json(req.user));
 
-redemptions.post('/partner/branches/:branch/demo-challenges', demo, auth('cashier'), async (req,res) => {
+redemptions.post(['/partner/branches/:branch/demo-challenges','/partner/branches/:branch/qr-challenges'], channel, auth('cashier'), async (req,res) => {
   const {offerId,receipt,amount} = req.body ?? {};
-  const code = randomBytes(18).toString('base64url');
   const id = identifier();
+  const generatedCode = req.commercial ? commercialCode(id) : randomBytes(18).toString('base64url');
   const row = await transaction(async c => {
     const branch = await branchAccess(c,req.user,req.params.branch);
     const organization = await one(c,'SELECT active FROM organizations WHERE id=$1 FOR SHARE',[branch.organization_id]);
@@ -41,66 +59,97 @@ redemptions.post('/partner/branches/:branch/demo-challenges', demo, auth('cashie
     requireThat(locked.active && organization.active,409,'branch_inactive');
     const offer = await one(c,`SELECT v.id,v.percent,v.minimum,v.maximum_discount FROM offer_versions v
       JOIN offers o ON o.id=v.offer_id JOIN organizations p ON p.id=$3
-      WHERE o.id=$1 AND o.branch_id=$2 AND v.status='published' AND p.active FOR SHARE OF v`,
+      WHERE o.id=$1 AND o.branch_id=$2 AND v.status='published' AND v.schedule_span @> now() AND p.active FOR SHARE OF v`,
       [text(offerId),branch.id,branch.organization_id]);
     requireThat(offer,404,'offer_not_found');
     const ref = text(receipt,100);
     const {amount: value, discount} = priceReceipt(amount, offer);
+    if (req.commercial) {
+      await c.query('SELECT pg_advisory_xact_lock(1,hashtext($1))',[JSON.stringify([branch.id,ref])]);
+      const existing = await one(c,`SELECT * FROM challenges WHERE branch_id=$1 AND receipt=$2
+        AND commercial AND status IN ('issued','reserved') AND expires_at>clock_timestamp()`,[branch.id,ref]);
+      if (existing) {
+        requireThat(existing.cashier_id === req.user.id && existing.version_id === offer.id
+          && existing.amount === value && existing.code_hash === tokenHash(commercialCode(existing.id)),409,'receipt_conflict');
+        return existing;
+      }
+    }
     await c.query(`UPDATE challenges SET status='expired' WHERE branch_id=$1 AND receipt=$2
-      AND status IN ('issued','reserved') AND expires_at<=now()`,[branch.id,ref]);
-    return one(c,`INSERT INTO challenges (id,code_hash,branch_id,version_id,cashier_id,receipt,amount,discount)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
-      [id,tokenHash(code),branch.id,offer.id,req.user.id,ref,value,discount]);
+      AND status IN ('issued','reserved') AND expires_at<=clock_timestamp()`,[branch.id,ref]);
+    return one(c,`INSERT INTO challenges (id,code_hash,branch_id,version_id,cashier_id,receipt,amount,discount,commercial)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+      [id,tokenHash(generatedCode),branch.id,offer.id,req.user.id,ref,value,discount,req.commercial]);
   });
-  res.status(201).json({...summary(row),code,expiresAt:row.expires_at});
+  const code = row.id === id ? generatedCode : commercialCode(row.id);
+  const payload = { ...summary(row), code, expiresAt:row.expires_at };
+  if (req.commercial) payload.qrImage = await QRCode.toDataURL('mclub:v1:' + code,{errorCorrectionLevel:'M'});
+  res.status(201).json(payload);
 });
 
 async function clientChallenge(c, req) {
   const code = text(req.body?.code,24);
   requireThat(/^[A-Za-z0-9_-]{24}$/.test(code),400,'invalid_demo_code');
-  const row = await one(c,'SELECT * FROM challenges WHERE code_hash=$1 FOR UPDATE',[tokenHash(code)]);
+  const row = await one(c,'SELECT * FROM challenges WHERE code_hash=$1 AND commercial=$2 FOR UPDATE',[tokenHash(code),req.commercial]);
   requireThat(row && (!row.client_id || row.client_id === req.user.id),404,'challenge_not_found');
   if (row.status === 'confirmed' && row.client_id === req.user.id) return row;
   requireThat(valid(row),410,'challenge_expired');
   requireThat(['issued','reserved'].includes(row.status),409,'invalid_transition');
-  requireThat(await one(c,'SELECT account_id FROM entitlements WHERE account_id=$1 AND expires_at>now()',[req.user.id]),
+  requireThat(await one(c,'SELECT account_id FROM entitlements WHERE account_id=$1 AND expires_at>now() AND commercial=$2',[req.user.id,req.commercial]),
     403,'entitlement_required');
   return row;
 }
 
-redemptions.post('/redemptions/demo/preview', demo, auth('client'), attempts, async (req,res) => {
+redemptions.post(['/redemptions/demo/preview','/redemptions/preview'], channel, auth('client'), attempts, async (req,res) => {
   res.json(summary(await transaction(c => clientChallenge(c,req))));
 });
 
-redemptions.post('/redemptions/demo/reserve', demo, auth('client'), attempts, async (req,res) => {
+async function checkCapacity(connection, row, clientId) {
+  await connection.query('SELECT pg_advisory_xact_lock($1::bigint)', [row.version_id]);
+  const limits = await one(connection,`SELECT total_limit,client_limit,schedule_span @> clock_timestamp() AS active
+    FROM offer_versions WHERE id=$1`,[row.version_id]);
+  requireThat(limits.active,409,'offer_window_closed');
+  if (limits.total_limit === null && limits.client_limit === null) return;
+  const used = await one(connection,`SELECT count(*)::int AS total,
+    count(*) FILTER (WHERE client_id=$2)::int AS client FROM challenges
+    WHERE version_id=$1 AND id<>$3 AND (
+      status IN ('confirmed','reversed') OR (status='reserved' AND expires_at>clock_timestamp())
+    )`,[row.version_id,clientId,row.id]);
+  requireThat(limits.total_limit === null || used.total < limits.total_limit,409,'offer_limit_reached');
+  requireThat(limits.client_limit === null || used.client < limits.client_limit,409,'client_limit_reached');
+}
+
+redemptions.post(['/redemptions/demo/reserve','/redemptions/reserve'], channel, auth('client'), attempts, async (req,res) => {
   const row = await transaction(async c => {
     const challenge = await clientChallenge(c,req);
     if (challenge.status !== 'issued') return challenge;
+    await checkCapacity(c, challenge, req.user.id);
     return one(c,`UPDATE challenges SET status='reserved',client_id=$2,expires_at=now()+interval '120 seconds'
       WHERE id=$1 RETURNING *`,[challenge.id,req.user.id]);
   });
   res.json(summary(row));
 });
 
-redemptions.get('/partner/branches/:branch/demo-challenges', demo, auth('cashier'), async (req,res) => {
+redemptions.get(['/partner/branches/:branch/demo-challenges','/partner/branches/:branch/qr-challenges'], channel, auth('cashier'), async (req,res) => {
   const branch = await branchAccess(db,req.user,req.params.branch);
-  const {rows} = await db.query(`SELECT * FROM challenges WHERE branch_id=$1 AND cashier_id=$2
-    AND (confirmed_at>=now()-interval '24 hours' OR expires_at>now()) ORDER BY expires_at DESC LIMIT 100`,[branch.id,req.user.id]);
+  const {rows} = await db.query(`SELECT * FROM challenges WHERE branch_id=$1 AND cashier_id=$2 AND commercial=$3
+    AND (confirmed_at>=now()-interval '24 hours' OR expires_at>now()) ORDER BY expires_at DESC LIMIT 100`,[branch.id,req.user.id,req.commercial]);
   res.json(rows.map(summary));
 });
 
-redemptions.post('/partner/demo-challenges/:id/:action', demo, auth('cashier','owner','admin'), async (req,res) => {
+redemptions.post(['/partner/demo-challenges/:id/:action','/partner/qr-challenges/:id/:action'], channel, auth('cashier','owner','admin'), async (req,res) => {
   const {id,action} = req.params;
   checkCashierAction(action, req.user.role);
   const result = await transaction(async c => {
     const row = await one(c,`SELECT * FROM challenges WHERE id::text=$1 AND
-      ($2 <> 'cashier' OR cashier_id=$3) FOR UPDATE`,[id,req.user.role,req.user.id]);
+      ($2 <> 'cashier' OR cashier_id=$3) AND commercial=$4 FOR UPDATE`,[id,req.user.role,req.user.id,req.commercial]);
     requireThat(row,404,'challenge_not_found');
     await branchAccess(c,req.user,row.branch_id);
     const target = nextReceiptStatus(action, row.status, !valid(row));
     if (row.status === target) return row;
     if (action === 'confirm') {
-      requireThat(await one(c,'SELECT account_id FROM entitlements WHERE account_id=$1 AND expires_at>now()',[row.client_id]),
+      await checkCapacity(c, row, row.client_id);
+      requireThat(valid(row),410,'challenge_expired');
+      requireThat(await one(c,'SELECT account_id FROM entitlements WHERE account_id=$1 AND expires_at>now() AND commercial=$2',[row.client_id,req.commercial]),
         403,'entitlement_required');
     }
     const updated = await one(c,`UPDATE challenges SET status=$2,

@@ -21,3 +21,7 @@ flutter analyze
 flutter test
 flutter build web --no-web-resources-cdn
 ```
+
+Коммерческая касса принимает QR с камеры и код, введённый вручную. Камера запрашивается при открытии сканера. Для web камера требует HTTPS или loopback. Для нативной сборки задайте коммерческий API через `--dart-define=MCLUB_API_URL=...` и проверьте разрешение камеры на устройстве. Серверный признак `commercialQr` включает сценарий коммерческого QR.
+
+Для подписанной Android-сборки передайте через хранилище секретов CI `MCLUB_ANDROID_KEYSTORE`, `MCLUB_ANDROID_KEYSTORE_PASSWORD`, `MCLUB_ANDROID_KEY_ALIAS` и `MCLUB_ANDROID_KEY_PASSWORD`. Сборка без этих переменных не использует отладочную подпись в release. Для iOS настройте команду Apple Developer и provisioning profile в Xcode.

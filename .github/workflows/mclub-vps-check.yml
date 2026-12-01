@@ -1,0 +1,19 @@
+name: M Club VPS reachability
+
+on:
+  push:
+    branches: ['m-club/flutter-prototype']
+    paths: ['.github/workflows/mclub-vps-check.yml']
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ssh:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Check the authorized VPS SSH port
+        shell: bash
+        run: |
+          timeout 12 bash -c 'exec 3<>/dev/tcp/89.126.192.185/22; IFS= read -r banner <&3; [[ "$banner" == SSH-2.0-* ]]'

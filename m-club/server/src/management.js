@@ -18,6 +18,19 @@ export async function branchAccess(c, user, branchId) {
   return branch;
 }
 
+management.put('/admin/cities/:id',admin,async (req,res) => {
+  const id = slug(req.params.id);
+  const name = text(req.body?.name);
+  const reason = text(req.body?.reason,300);
+  const city = await transaction(async c => {
+    const saved = await one(c,`INSERT INTO cities (id,name) VALUES ($1,$2)
+      ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name RETURNING id,name`,[id,name]);
+    await audit(c,req.user,'city.saved',id,reason);
+    return saved;
+  });
+  res.json(city);
+});
+
 management.post('/admin/partners', admin, async (req,res) => {
   const id = slug(req.body?.id);
   await transaction(async c => {
@@ -55,6 +68,20 @@ management.post('/admin/branches', admin, async (req,res) => {
     await audit(c,req.user,'branch.created',id);
   });
   res.status(201).json({id});
+});
+
+management.patch('/admin/branches/:id/details',admin,async (req,res) => {
+  const b = req.body ?? {};
+  requireThat([b.x,b.y].every(value => typeof value === 'number' && value >= 0 && value <= 1),400,'invalid_coordinates');
+  const branch = await transaction(async c => {
+    const saved = await one(c,`UPDATE branches SET city_id=$2,name=$3,address=$4,hours=$5,phone=$6,x=$7,y=$8
+      WHERE id=$1 RETURNING id,name,city_id,address,hours,phone,x,y`,
+    [req.params.id,slug(b.cityId),text(b.name),text(b.address),text(b.hours),text(b.phone),b.x,b.y]);
+    requireThat(saved,404,'branch_not_found');
+    await audit(c,req.user,'branch.details',saved.id,text(b.reason,300));
+    return saved;
+  });
+  res.json(branch);
 });
 
 management.patch('/admin/branches/:id', admin, async (req,res) => {

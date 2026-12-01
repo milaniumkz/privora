@@ -6,13 +6,13 @@ import 'catalog.dart';
 String actionError(Object error) {
   final code = error is ApiException ? error.code : null;
   return switch (code) {
-    'invalid_credentials' =>
-      'Проверьте почту и пароль. Для регистрации нужен пароль от 12 символов.',
-    'conflict' => 'Аккаунт с этой почтой уже существует.',
-    'invalid_email_code' => 'Код неверен, просрочен или исчерпаны попытки.',
-    'email_delivery_unavailable' =>
-      'Не удалось отправить письмо. Повторите вход позже.',
-    'client_required' => 'Для приложения нужен аккаунт клиента.',
+    'invalid_phone' =>
+      'Введите номер WhatsApp в международном формате, начиная с +.',
+    'invalid_whatsapp_code' => 'Код неверен, просрочен или исчерпаны попытки.',
+    'whatsapp_unavailable' => 'Вход через WhatsApp пока недоступен.',
+    'whatsapp_delivery_unavailable' =>
+      'Код не доставлен. Проверьте номер и повторите через минуту.',
+    'whatsapp_resend_wait' => 'Подождите минуту перед повторной отправкой.',
     'entitlement_required' => 'Для тестового чека нужно тестовое право.',
     'challenge_expired' => 'Срок действия кода истёк.',
     'challenge_not_found' => 'Тестовый чек не найден.',
@@ -36,7 +36,7 @@ class AccountActions extends StatelessWidget {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       if (api.signedIn) ...[
-        Text(api.email ?? ''),
+        Text(api.phone ?? ''),
         const SizedBox(height: 12),
         FutureBuilder<Json>(
           future: api.entitlement(),
@@ -82,7 +82,7 @@ class AccountActions extends StatelessWidget {
             );
             if (context.mounted && changed == true) onSessionChanged();
           },
-          child: const Text('Вход и регистрация'),
+          child: const Text('Войти через WhatsApp'),
         ),
       TextButton(
         onPressed: () => showDialog<void>(
@@ -104,36 +104,31 @@ class SignInDialog extends StatefulWidget {
 }
 
 class _SignInDialogState extends State<SignInDialog> {
-  final _email = TextEditingController();
-  final _password = TextEditingController();
+  final _phone = TextEditingController();
   final _code = TextEditingController();
   String? _challenge;
   bool _busy = false;
   String? _error;
 
-  Future<void> _submit({required bool register}) async {
+  Future<void> _submit() async {
     setState(() {
       _busy = true;
       _error = null;
     });
+    final number = _phone.text.trim().replaceAll(RegExp(r'[\s()-]'), '');
     try {
       final challenge = _challenge;
       if (challenge != null) {
-        await widget.api.verifyEmail(challenge, _code.text.trim(), _email.text);
-      } else {
-        final nextChallenge = await widget.api.authenticate(
-          _email.text,
-          _password.text,
-          register: register,
+        await widget.api.verifyWhatsAppCode(
+          challenge,
+          _code.text.trim(),
+          number,
         );
-        if (!mounted) return;
-        if (nextChallenge != null) {
-          _password.clear();
-          setState(() => _challenge = nextChallenge);
-          return;
-        }
+        if (mounted) Navigator.pop(context, true);
+      } else {
+        final next = await widget.api.requestWhatsAppCode(number);
+        if (mounted) setState(() => _challenge = next);
       }
-      if (mounted) Navigator.pop(context, true);
     } catch (error) {
       if (mounted) setState(() => _error = actionError(error));
     } finally {
@@ -143,8 +138,7 @@ class _SignInDialogState extends State<SignInDialog> {
 
   @override
   void dispose() {
-    _email.dispose();
-    _password.dispose();
+    _phone.dispose();
     _code.dispose();
     super.dispose();
   }
@@ -158,23 +152,21 @@ class _SignInDialogState extends State<SignInDialog> {
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (_challenge == null) ...[
+          if (_challenge == null)
             TextField(
-              controller: _email,
-              keyboardType: TextInputType.emailAddress,
-              decoration: const InputDecoration(labelText: 'Электронная почта'),
-            ),
-            TextField(
-              controller: _password,
-              obscureText: true,
-              decoration: const InputDecoration(labelText: 'Пароль'),
-            ),
-          ] else
+              controller: _phone,
+              keyboardType: TextInputType.phone,
+              decoration: const InputDecoration(
+                labelText: 'Номер WhatsApp',
+                hintText: '+7 700 000 00 00',
+              ),
+            )
+          else
             TextField(
               controller: _code,
               keyboardType: TextInputType.number,
               autofillHints: const [AutofillHints.oneTimeCode],
-              decoration: const InputDecoration(labelText: 'Код из письма'),
+              decoration: const InputDecoration(labelText: 'Код из WhatsApp'),
             ),
           if (_error != null) Text(_error!),
         ],
@@ -184,14 +176,20 @@ class _SignInDialogState extends State<SignInDialog> {
           onPressed: _busy ? null : () => Navigator.pop(context),
           child: const Text('Отмена'),
         ),
-        if (_challenge == null)
+        if (_challenge != null)
           TextButton(
-            onPressed: _busy ? null : () => _submit(register: true),
-            child: const Text('Регистрация'),
+            onPressed: _busy
+                ? null
+                : () => setState(() {
+                    _challenge = null;
+                    _error = null;
+                    _code.clear();
+                  }),
+            child: const Text('Изменить номер'),
           ),
         FilledButton(
-          onPressed: _busy ? null : () => _submit(register: false),
-          child: Text(_challenge == null ? 'Войти' : 'Подтвердить'),
+          onPressed: _busy ? null : _submit,
+          child: Text(_challenge == null ? 'Получить код' : 'Подтвердить'),
         ),
       ],
     ),

@@ -82,10 +82,16 @@ class Partner {
 }
 
 class CatalogData {
-  const CatalogData(this.cities, this.partners, this.favorites);
+  const CatalogData(
+    this.cities,
+    this.partners,
+    this.favorites, [
+    this.config = const {},
+  ]);
   final List<City> cities;
   final List<Partner> partners;
   final Set<String> favorites;
+  final Json config;
 }
 
 abstract interface class Catalog {
@@ -98,7 +104,7 @@ class ApiCatalog implements Catalog {
   final String baseUrl;
   final _storage = SharedPreferencesAsync();
   String? _clientToken;
-  String? email;
+  String? phone;
   bool get signedIn => _clientToken != null;
   static const _sessionKey = 'mclub.guest-token';
 
@@ -165,45 +171,28 @@ class ApiCatalog implements Catalog {
     return token == null ? _asGuest(action) : action(token);
   }
 
-  Future<String?> authenticate(
-    String address,
-    String password, {
-    required bool register,
-  }) async {
+  Future<String> requestWhatsAppCode(String number) async {
     final response = await _request(
       'POST',
-      register ? '/auth/register' : '/auth/login',
-      body: {'email': address, 'password': password},
+      '/auth/whatsapp/start',
+      body: {'phone': number},
     );
-    final session = jsonDecode(response.body) as Json;
-    if (session['verificationRequired'] == true) {
-      return session['challengeId'] as String;
-    }
-    await _acceptSession(session, address);
-    return null;
+    return (jsonDecode(response.body) as Json)['challengeId'] as String;
   }
 
-  Future<void> verifyEmail(
+  Future<void> verifyWhatsAppCode(
     String challengeId,
     String code,
-    String address,
+    String number,
   ) async {
     final response = await _request(
       'POST',
-      '/auth/email/verify',
+      '/auth/whatsapp/verify',
       body: {'challengeId': challengeId, 'code': code},
     );
-    await _acceptSession(jsonDecode(response.body) as Json, address);
-  }
-
-  Future<void> _acceptSession(Json session, String address) async {
-    final token = session['token'] as String;
-    if (session['role'] != 'client') {
-      await _request('POST', '/auth/logout', token: token);
-      throw const ApiException(403, 'client_required');
-    }
-    _clientToken = token;
-    email = address.trim();
+    final account = jsonDecode(response.body) as Json;
+    _clientToken = account['token'] as String;
+    phone = number;
   }
 
   Future<void> signOut() async {
@@ -216,7 +205,7 @@ class ApiCatalog implements Catalog {
       }
     }
     _clientToken = null;
-    email = null;
+    phone = null;
   }
 
   Future<Json> entitlement() => _asViewer((token) async {
@@ -238,7 +227,7 @@ class ApiCatalog implements Catalog {
     );
   }
 
-  late final Future<Json> capabilities = _readCapabilities();
+  Future<Json> capabilities() => _readCapabilities();
 
   Future<Json> _readCapabilities() async {
     final response = await _request('GET', '/capabilities');
@@ -262,6 +251,9 @@ class ApiCatalog implements Catalog {
 
   @override
   Future<CatalogData> load() async {
+    final config = _request('GET', '/app-config')
+        .then((response) => jsonDecode(utf8.decode(response.bodyBytes)) as Json)
+        .catchError((Object _) => <String, dynamic>{});
     final lists = await Future.wait([
       _list('/cities'),
       _list('/offers'),
@@ -273,6 +265,7 @@ class ApiCatalog implements Catalog {
           .toList(),
       lists[1].map(Partner.fromJson).toList(),
       lists[2].map((row) => row['id'] as String).toSet(),
+      await config,
     );
   }
 

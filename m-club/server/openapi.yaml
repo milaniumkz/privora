@@ -137,28 +137,13 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '202':
-          description: Ожидается подтверждение по электронной почте
-          content:
-            application/json:
-              schema:
-                type: object
-                required:
-                - verificationRequired
-                - challengeId
-                properties:
-                  verificationRequired:
-                    type: boolean
-                    const: true
-                  challengeId:
-                    type: string
-                    format: uuid
       requestBody:
         required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/Credentials'
+      description: Регистрация по электронной почте доступна только в режиме разработки.
   /v1/auth/login:
     post:
       summary: Войти
@@ -197,6 +182,7 @@ paths:
           application/json:
             schema:
               $ref: '#/components/schemas/Credentials'
+      description: В коммерческом режиме вход по электронной почте доступен персоналу.
   /v1/auth/logout:
     post:
       summary: Завершить сессию
@@ -1462,10 +1448,13 @@ paths:
                 required:
                 - commercialQr
                 - demoRedemptions
+                - checkoutEnabled
                 properties:
                   commercialQr:
                     type: boolean
                   demoRedemptions:
+                    type: boolean
+                  checkoutEnabled:
                     type: boolean
   /v1/partner/branches/{branch}/qr-challenges:
     post:
@@ -1696,6 +1685,400 @@ paths:
                   type: string
               required:
               - reason
+  /v1/app-config:
+    get:
+      summary: Публичные настройки приложения
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  revision:
+                    type: integer
+                  homeTitle:
+                    type: string
+                  homeSubtitle:
+                    type: string
+                  announcement:
+                    type: string
+                  defaultCityId:
+                    type:
+                    - string
+                    - 'null'
+                  featuredOfferId:
+                    type:
+                    - string
+                    - 'null'
+                  showMembershipCard:
+                    type: boolean
+                  checkoutEnabled:
+                    type: boolean
+                required:
+                - revision
+                - homeTitle
+                - homeSubtitle
+                - announcement
+                - defaultCityId
+                - featuredOfferId
+                - showMembershipCard
+                - checkoutEnabled
+  /v1/admin/app-config:
+    patch:
+      summary: Изменить настройки приложения
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  revision:
+                    type: integer
+                  homeTitle:
+                    type: string
+                  homeSubtitle:
+                    type: string
+                  announcement:
+                    type: string
+                  defaultCityId:
+                    type:
+                    - string
+                    - 'null'
+                  featuredOfferId:
+                    type:
+                    - string
+                    - 'null'
+                  showMembershipCard:
+                    type: boolean
+                  checkoutEnabled:
+                    type: boolean
+                required:
+                - revision
+                - homeTitle
+                - homeSubtitle
+                - announcement
+                - defaultCityId
+                - featuredOfferId
+                - showMembershipCard
+                - checkoutEnabled
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                revision:
+                  type: integer
+                reason:
+                  type: string
+                patch:
+                  type: object
+              required:
+              - revision
+              - reason
+              - patch
+      security:
+      - bearer: []
+      description: Только администратор.
+  /v1/admin/app-config/history:
+    get:
+      summary: Последние версии настроек
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    revision:
+                      type: integer
+                    changedAt:
+                      type: string
+                  required:
+                  - revision
+                  - changedAt
+      security:
+      - bearer: []
+      description: Только администратор.
+  /v1/admin/app-config/restore:
+    post:
+      summary: Восстановить предыдущие настройки
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  revision:
+                    type: integer
+                  homeTitle:
+                    type: string
+                  homeSubtitle:
+                    type: string
+                  announcement:
+                    type: string
+                  defaultCityId:
+                    type:
+                    - string
+                    - 'null'
+                  featuredOfferId:
+                    type:
+                    - string
+                    - 'null'
+                  showMembershipCard:
+                    type: boolean
+                  checkoutEnabled:
+                    type: boolean
+                required:
+                - revision
+                - homeTitle
+                - homeSubtitle
+                - announcement
+                - defaultCityId
+                - featuredOfferId
+                - showMembershipCard
+                - checkoutEnabled
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                revision:
+                  type: integer
+                target:
+                  type: integer
+                reason:
+                  type: string
+              required:
+              - revision
+              - target
+              - reason
+      security:
+      - bearer: []
+      description: Только администратор.
+  /v1/admin/whatsapp:
+    get:
+      summary: Статус WhatsApp Business без токена
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                type: object
+      security:
+      - bearer: []
+      description: Только администратор.
+    put:
+      summary: Подключить WhatsApp Business
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                type: object
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                phoneNumberId:
+                  type: string
+                templateName:
+                  type: string
+                language:
+                  type: string
+                accessToken:
+                  type: string
+                  writeOnly: true
+                reason:
+                  type: string
+              required:
+              - phoneNumberId
+              - templateName
+              - language
+              - accessToken
+              - reason
+      security:
+      - bearer: []
+      description: Только администратор.
+    delete:
+      summary: Отключить WhatsApp Business
+      responses:
+        '204':
+          description: Успешно
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+              required:
+              - reason
+      security:
+      - bearer: []
+      description: Только администратор.
+  /v1/auth/whatsapp/status:
+    get:
+      summary: Доступность клиентского входа
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  available:
+                    type: boolean
+                required:
+                - available
+  /v1/auth/whatsapp/start:
+    post:
+      summary: Выслать код в WhatsApp
+      responses:
+        '202':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  challengeId:
+                    type: string
+                    format: uuid
+                required:
+                - challengeId
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                phone:
+                  type: string
+                  pattern: ^\+[1-9][0-9]{7,14}$
+              required:
+              - phone
+  /v1/auth/whatsapp/verify:
+    post:
+      summary: Подтвердить код WhatsApp
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                challengeId:
+                  type: string
+                  format: uuid
+                code:
+                  type: string
+                  pattern: ^[0-9]{8}$
+              required:
+              - challengeId
+              - code
+  /v1/admin/cities/{id}:
+    put:
+      summary: Создать или переименовать город
+      security:
+      - bearer: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                reason:
+                  type: string
+              required:
+              - name
+              - reason
+      responses:
+        '200':
+          description: Сохранено
+  /v1/admin/branches/{id}/details:
+    patch:
+      summary: Изменить данные филиала
+      security:
+      - bearer: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                cityId:
+                  type: string
+                name:
+                  type: string
+                address:
+                  type: string
+                hours:
+                  type: string
+                phone:
+                  type: string
+                x:
+                  type: number
+                y:
+                  type: number
+                reason:
+                  type: string
+              required:
+              - cityId
+              - name
+              - address
+              - hours
+              - phone
+              - x
+              - y
+              - reason
+      responses:
+        '200':
+          description: Сохранено
 components:
   securitySchemes:
     bearer:

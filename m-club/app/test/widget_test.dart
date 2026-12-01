@@ -41,12 +41,14 @@ const spa = Partner(
 
 class TestCatalog implements Catalog {
   final favorites = <String>{};
+  Json config = const {};
 
   @override
   Future<CatalogData> load() async => CatalogData(
     [const City('almaty', 'Алматы'), const City('astana', 'Астана')],
     [coffee, spa],
     {...favorites},
+    config,
   );
 
   @override
@@ -159,4 +161,29 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Все места'), findsOneWidget);
   });
+  testWidgets(
+    'главная использует настройки сервера и обновляется без пересборки',
+    (tester) async {
+      final catalog = TestCatalog()
+        ..config = {
+          'homeTitle': 'Коммерческая главная',
+          'announcement': 'Обновление каталога',
+          'featuredOfferId': 'line',
+        };
+      await tester.pumpWidget(MClubApp(catalog: catalog));
+      await tester.pumpAndSettle();
+      expect(find.text('Коммерческая главная'), findsOneWidget);
+      expect(find.text('Обновление каталога'), findsOneWidget);
+      expect(find.text('Линия Spa'), findsOneWidget);
+      catalog.config = {
+        'homeTitle': 'Новая главная',
+        'defaultCityId': 'astana',
+      };
+      await tester.tap(find.text('Обновить'));
+      await tester.pumpAndSettle();
+      expect(find.text('Новая главная'), findsOneWidget);
+      expect(find.text('Астана'), findsOneWidget);
+      expect(find.text('В этом городе пока нет партнёров.'), findsOneWidget);
+    },
+  );
 }

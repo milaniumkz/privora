@@ -69,7 +69,16 @@ class ClubShell extends StatefulWidget {
 class _ClubShellState extends State<ClubShell> {
   final _camera = TransformationController();
   late Future<CatalogData> _load;
-  String _cityId = 'almaty';
+  String? _chosenCity;
+  Future<Json>? _cashierCapabilities;
+
+  String _cityId(CatalogData data) {
+    final preferred = _chosenCity ?? data.config['defaultCityId'] ?? 'almaty';
+    return data.cities.where((city) => city.id == preferred).firstOrNull?.id ??
+        data.cities.firstOrNull?.id ??
+        'almaty';
+  }
+
   PartnerCategory _category = PartnerCategory.all;
   ClubTab _tab = ClubTab.home;
   bool _showList = false;
@@ -86,7 +95,19 @@ class _ClubShellState extends State<ClubShell> {
     super.dispose();
   }
 
-  void _selectTab(ClubTab tab) => setState(() => _tab = tab);
+  void _refresh() {
+    final next = widget.catalog.load();
+    setState(() {
+      _load = next;
+    });
+  }
+
+  void _selectTab(ClubTab tab) => setState(() {
+    _tab = tab;
+    if (widget.catalog case final ApiCatalog api when tab == ClubTab.qr) {
+      _cashierCapabilities = api.capabilities();
+    }
+  });
 
   void _openCatalog({PartnerCategory? category, bool list = false}) =>
       setState(() {
@@ -95,7 +116,7 @@ class _ClubShellState extends State<ClubShell> {
         if (category != null) _category = category;
       });
 
-  Future<void> _chooseCity(List<City> cities) async {
+  Future<void> _chooseCity(List<City> cities, String current) async {
     final cityId = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
@@ -107,16 +128,16 @@ class _ClubShellState extends State<ClubShell> {
             for (final city in cities)
               ListTile(
                 title: Text(city.name),
-                trailing: city.id == _cityId ? const Icon(Icons.check) : null,
+                trailing: city.id == current ? const Icon(Icons.check) : null,
                 onTap: () => Navigator.pop(context, city.id),
               ),
           ],
         ),
       ),
     );
-    if (!mounted || cityId == null || cityId == _cityId) return;
+    if (!mounted || cityId == null || cityId == current) return;
     setState(() {
-      _cityId = cityId;
+      _chosenCity = cityId;
       _category = PartnerCategory.all;
       _camera.value = Matrix4.identity();
       _tab = ClubTab.map;
@@ -150,7 +171,9 @@ class _ClubShellState extends State<ClubShell> {
     future: _load,
     builder: (context, snapshot) {
       final data = snapshot.data;
-      final city = data?.cities.where((city) => city.id == _cityId).firstOrNull;
+      final city = data?.cities
+          .where((city) => city.id == _cityId(data))
+          .firstOrNull;
       return Scaffold(
         appBar: AppBar(
           title: SvgPicture.asset(
@@ -163,7 +186,7 @@ class _ClubShellState extends State<ClubShell> {
               Padding(
                 padding: const EdgeInsets.only(right: 12),
                 child: TextButton.icon(
-                  onPressed: () => _chooseCity(data!.cities),
+                  onPressed: () => _chooseCity(data!.cities, _cityId(data)),
                   icon: const Icon(Icons.location_on_outlined),
                   label: Text(city.name),
                 ),
@@ -179,8 +202,7 @@ class _ClubShellState extends State<ClubShell> {
                   children: [
                     const Text('Не удалось загрузить каталог'),
                     TextButton(
-                      onPressed: () =>
-                          setState(() => _load = widget.catalog.load()),
+                      onPressed: _refresh,
                       child: const Text('Повторить'),
                     ),
                   ],
@@ -200,7 +222,12 @@ class _ClubShellState extends State<ClubShell> {
   );
 
   Widget _content(CatalogData data) {
-    final cityPartners = data.partners.where((p) => p.cityId == _cityId);
+    final cityPartners = data.partners.where((p) => p.cityId == _cityId(data));
+    final featured =
+        cityPartners
+            .where((p) => p.id == data.config['featuredOfferId'])
+            .firstOrNull ??
+        cityPartners.firstOrNull;
     final filtered = cityPartners
         .where(
           (p) => _category == PartnerCategory.all || p.category == _category,
@@ -209,11 +236,21 @@ class _ClubShellState extends State<ClubShell> {
     return switch (_tab) {
       ClubTab.home => PageContent(
         children: [
-          const SectionHeading(
-            'Твои привилегии',
-            'Открывай места. Экономь на любимом.',
+          SectionHeading(
+            data.config['homeTitle'] as String? ?? 'Твои привилегии',
+            data.config['homeSubtitle'] as String? ??
+                'Открывай места. Экономь на любимом.',
           ),
-          const MembershipCard(),
+          if (data.config['announcement'] case final String announcement
+              when announcement.isNotEmpty)
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text(announcement),
+              ),
+            ),
+          if (data.config['showMembershipCard'] == true) const MembershipCard(),
+          TextButton(onPressed: _refresh, child: const Text('Обновить')),
           Row(
             children: [
               const Expanded(
@@ -234,10 +271,10 @@ class _ClubShellState extends State<ClubShell> {
             onSelect: (category) =>
                 _openCatalog(category: category, list: true),
           ),
-          if (cityPartners.isNotEmpty)
+          if (featured != null)
             PartnerTile(
-              partner: cityPartners.first,
-              onTap: () => _openPartner(cityPartners.first, data),
+              partner: featured,
+              onTap: () => _openPartner(featured, data),
             )
           else
             const Text('В этом городе пока нет партнёров.'),
@@ -299,7 +336,7 @@ class _ClubShellState extends State<ClubShell> {
           if (widget.catalog case final ApiCatalog api)
             if (api.signedIn)
               FutureBuilder<Json>(
-                future: api.capabilities,
+                future: _cashierCapabilities,
                 builder: (context, snapshot) {
                   if (snapshot.hasError) {
                     return const Text(
@@ -307,6 +344,9 @@ class _ClubShellState extends State<ClubShell> {
                     );
                   }
                   if (!snapshot.hasData) return const LinearProgressIndicator();
+                  if (snapshot.data?['checkoutEnabled'] == false) {
+                    return const Text('Касса временно приостановлена.');
+                  }
                   final commercial = snapshot.data?['commercialQr'] == true;
                   if (!commercial &&
                       snapshot.data?['demoRedemptions'] != true) {
@@ -343,11 +383,7 @@ class _ClubShellState extends State<ClubShell> {
         children: [
           const SectionHeading('Профиль', 'Аккаунт и поддержка M Club.'),
           if (widget.catalog case final ApiCatalog api)
-            AccountActions(
-              api: api,
-              onSessionChanged: () =>
-                  setState(() => _load = widget.catalog.load()),
-            ),
+            AccountActions(api: api, onSessionChanged: _refresh),
         ],
       ),
     };

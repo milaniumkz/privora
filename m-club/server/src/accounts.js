@@ -26,14 +26,14 @@ accounts.post('/auth/guest', limit, async (_req,res) => {
 });
 
 accounts.post('/auth/register', limit, async (req,res) => {
+  requireThat(!production(),403,'whatsapp_required');
   const {email,password} = credentials(req.body);
   const hash = await passwordHash(password);
   const id = identifier();
   const token = await transaction(async c => {
     await c.query("INSERT INTO accounts (id,email,password_hash,role) VALUES ($1,$2,$3,'client')",[id,email,hash]);
-    return production() ? null : session(c,id);
+    return session(c,id);
   });
-  if (production()) return res.status(202).json(await beginEmailChallenge({id,email}));
   res.status(201).json({token,role:'client'});
 });
 
@@ -44,7 +44,10 @@ accounts.post('/auth/login', limit, async (req,res) => {
   const user = await one(db,'SELECT id,email,password_hash,role FROM accounts WHERE email=$1 AND active',[email]);
   const valid = await verifyPassword(password,user?.password_hash ?? dummyHash);
   requireThat(user && valid,401,'invalid_credentials');
-  if (production()) return res.status(202).json(await beginEmailChallenge(user));
+  if (production()) {
+    requireThat(user.role !== 'client',403,'whatsapp_required');
+    return res.status(202).json(await beginEmailChallenge(user));
+  }
   res.json({token:await session(db,user.id),role:user.role});
 });
 

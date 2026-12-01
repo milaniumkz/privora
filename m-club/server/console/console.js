@@ -31,11 +31,25 @@ const scoped = (title, method, path = '', fields = []) => ({ title, method, path
 const action = (title, method, path, ...fields) => ({ title, method, path: typeof path === 'function' ? path : () => path, fields });
 
 const adminActions = [
+  action('История настроек приложения','GET','/admin/app-config/history'),
+  action('Восстановить настройки','POST','/admin/app-config/restore',
+    field('revision','Текущая версия','number'),field('target','Версия для восстановления','number'),reason),
+  action('Статус WhatsApp Business','GET','/admin/whatsapp'),
+  action('Подключить WhatsApp Business','PUT','/admin/whatsapp',
+    field('phoneNumberId','Phone Number ID'),field('templateName','Шаблон авторизации'),
+    field('language','Язык шаблона'),field('accessToken','Токен Meta','password'),reason),
+  action('Отключить WhatsApp Business','DELETE','/admin/whatsapp',reason),
   action('Партнёры', 'GET', '/admin/partners'),
   action('Создать партнёра', 'POST', '/admin/partners', id, field('name','Название')),
   action('Изменить доступность партнёра','PATCH',d => '/admin/partners/' + url(d.id), id, active, reason),
+  action('Города','GET','/cities'),
+  action('Создать или переименовать город','PUT',d => '/admin/cities/' + url(d.id),id,field('name','Название'),reason),
+  action('Изменить данные филиала','PATCH',d => '/admin/branches/' + url(d.id) + '/details',id,
+    field('cityId','Идентификатор города'),field('name','Название'),field('address','Адрес'),
+    field('hours','Часы работы'),field('phone','Телефон'),
+    field('x','X на схеме (0–1)','decimal'),field('y','Y на схеме (0–1)','decimal'),reason),
   action('Создать филиал', 'POST', '/admin/branches', id, field('organizationId','Идентификатор партнёра'),
-    field('cityId','Город', 'text', ['almaty','astana','shymkent','pavlodar']), field('name','Название'),
+    field('cityId','Идентификатор города'), field('name','Название'),
     field('address','Адрес'),field('hours','Часы работы'),field('phone','Телефон'),
     field('x','X на схеме (0–1)','decimal'),field('y','Y на схеме (0–1)','decimal')),
   action('Изменить доступность филиала','PATCH',d => '/admin/branches/' + url(d.id), id, active, reason),
@@ -175,9 +189,47 @@ function createForm(definition) {
       }
       const body = definition.method === 'GET' ? undefined : values;
       showResult(definition.title,await api(definition.path(values),definition.method,body));
+      for (const input of form.querySelectorAll('input[type=password]')) input.value = '';
       showStatus('Готово.');
     } catch (error) {
       showStatus('Операция не выполнена. Код: ' + error.message,true);
+    } finally {
+      button.disabled = false;
+    }
+  };
+  return form;
+}
+
+async function settingsForm() {
+  const config = await api('/app-config');
+  const fields = [
+    field('homeTitle','Заголовок главной'),field('homeSubtitle','Подзаголовок главной'),
+    field('announcement','Объявление','text',undefined,true),
+    field('defaultCityId','Город по умолчанию','text',undefined,true),
+    field('featuredOfferId','Оффер на главной','text',undefined,true),
+    field('showMembershipCard','Показать карточку-пример','boolean',['true','false']),
+    field('checkoutEnabled','Принимать новые чеки','boolean',['true','false']),reason,
+  ];
+  const form = createForm(action('Настройки приложения','PATCH','/admin/app-config',...fields));
+  for (const [key,value] of Object.entries(config)) {
+    if (form.elements[key]) form.elements[key].value = value ?? '';
+  }
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const button = form.querySelector('button');
+    button.disabled = true;
+    try {
+      const values = Object.fromEntries(new FormData(form));
+      const patch = {
+        homeTitle:values.homeTitle,homeSubtitle:values.homeSubtitle,announcement:values.announcement,
+        defaultCityId:values.defaultCityId.trim() || null,featuredOfferId:values.featuredOfferId.trim() || null,
+        showMembershipCard:values.showMembershipCard === 'true',checkoutEnabled:values.checkoutEnabled === 'true',
+      };
+      const updated = await api('/admin/app-config','PATCH',{revision:config.revision,reason:values.reason,patch});
+      config.revision = updated.revision;
+      showStatus('Настройки сохранены. Версия ' + updated.revision + '.');
+    } catch (error) {
+      showStatus(error.message === 'settings_changed' ? 'Настройки уже изменились. Заново откройте кабинет.' : 'Изменение не сохранено. Код: ' + error.message,true);
     } finally {
       button.disabled = false;
     }
@@ -191,7 +243,9 @@ async function openOffice(role) {
   const {commercialQr,demoRedemptions} = await api('/capabilities');
   const definitions = role === 'cashier' ? cashierActions(commercialQr)
     : [...(role === 'admin' ? adminActions.filter(action => demoRedemptions || action.title !== 'Выдать тестовое право') : []), ...managementActions(role, commercialQr)];
-  actions.replaceChildren(...definitions.map(createForm));
+  const forms = definitions.map(createForm);
+  if (role === 'admin') forms.unshift(await settingsForm());
+  actions.replaceChildren(...forms);
   document.querySelector('#role').textContent = roleNames[role];
   login.reset();
   login.hidden = true;

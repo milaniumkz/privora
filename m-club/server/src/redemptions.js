@@ -2,6 +2,7 @@ import { createHmac, randomBytes } from 'node:crypto';
 import { Router } from 'express';
 import QRCode from 'qrcode';
 import { rateLimit } from 'express-rate-limit';
+import { currentSettings } from './app-settings.js';
 import { auth, identifier, tokenHash } from './auth.js';
 import { db, transaction } from './db.js';
 import { integer, one, requireThat, text } from './http.js';
@@ -22,7 +23,8 @@ const channel = (req,res,next) => {
   next();
 };
 
-redemptions.get('/capabilities', (_req,res) => res.json({
+redemptions.get('/capabilities', async (_req,res) => res.json({
+  checkoutEnabled:(await currentSettings()).checkoutEnabled,
   commercialQr:commercialEnabled(),
   demoRedemptions:process.env.NODE_ENV !== 'production' && process.env.MCLUB_DEMO_REDEMPTIONS === '1',
 }));
@@ -30,6 +32,10 @@ redemptions.get('/capabilities', (_req,res) => res.json({
 const localQrKey = randomBytes(32);
 const commercialCode = id => createHmac('sha256', process.env.MCLUB_QR_KEY ?? localQrKey)
   .update('mclub:receipt:' + id).digest().subarray(0,18).toString('base64url');
+const requireCheckout = async (_req,_res,next) => {
+  requireThat((await currentSettings()).checkoutEnabled,503,'checkout_paused');
+  next();
+};
 const attempts = rateLimit({windowMs:60_000,limit:40,message:{error:'too_many_requests'}});
 const summary = row => ({id:row.id,status:row.status,amount:row.amount,discount:row.discount,total:row.amount-row.discount});
 const valid = row => row && row.expires_at.getTime() > Date.now();
@@ -48,7 +54,7 @@ redemptions.put('/admin/demo-entitlements/:id', demo, auth('admin'), async (req,
 
 redemptions.get('/me', auth(), (req,res) => res.json(req.user));
 
-redemptions.post(['/partner/branches/:branch/demo-challenges','/partner/branches/:branch/qr-challenges'], channel, auth('cashier'), async (req,res) => {
+redemptions.post(['/partner/branches/:branch/demo-challenges','/partner/branches/:branch/qr-challenges'], channel, auth('cashier'), requireCheckout, async (req,res) => {
   const {offerId,receipt,amount} = req.body ?? {};
   const id = identifier();
   const generatedCode = req.commercial ? commercialCode(id) : randomBytes(18).toString('base64url');
@@ -118,7 +124,7 @@ async function checkCapacity(connection, row, clientId) {
   requireThat(limits.client_limit === null || used.client < limits.client_limit,409,'client_limit_reached');
 }
 
-redemptions.post(['/redemptions/demo/reserve','/redemptions/reserve'], channel, auth('client'), attempts, async (req,res) => {
+redemptions.post(['/redemptions/demo/reserve','/redemptions/reserve'], channel, auth('client'), requireCheckout, attempts, async (req,res) => {
   const row = await transaction(async c => {
     const challenge = await clientChallenge(c,req);
     if (challenge.status !== 'issued') return challenge;

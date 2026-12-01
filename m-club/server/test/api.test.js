@@ -217,3 +217,85 @@ test('commercial authentication requires email assurance and rejects OTP replay'
     else process.env.NODE_ENV = previous;
   }
 });
+
+test('admin app settings are versioned, validated and auditable',async () => {
+  const cityId = 'city-' + unique.slice(0,8);
+  await api('/admin/cities/' + cityId,{method:'PUT',token:admin,body:{name:'City ' + unique,reason:'Test city'}});
+  assert((await api('/cities')).some(city => city.id === cityId));
+  await api('/admin/cities/' + cityId,{method:'PUT',token:admin,body:{name:'City renamed ' + unique,reason:'Test rename'}});
+  assert.equal((await api('/cities')).find(city => city.id === cityId).name,'City renamed ' + unique);
+  const initial = await api('/app-config');
+  const guest = (await api('/auth/guest',{method:'POST',status:201})).token;
+  const request = (token,revision,patch,status) => api('/admin/app-config',{
+    method:'PATCH',token,body:{revision,patch,reason:'Integration test'},status});
+  await request(guest,initial.revision,{homeTitle:'Unauthorized'},403);
+  await request(admin,initial.revision,{unsafeScript:'no'},400);
+  const changed = await request(admin,initial.revision,{
+    homeTitle:'Новая главная',defaultCityId:'astana',featuredOfferId:'forma',
+    announcement:'Плановые работы',checkoutEnabled:false,
+  },200);
+  assert(changed.revision > initial.revision);
+  assert.equal((await api('/app-config')).defaultCityId,'astana');
+  assert.equal((await api('/capabilities')).checkoutEnabled,false);
+  assert.equal((await request(admin,initial.revision,{homeTitle:'Stale'},409)).error,'settings_changed');
+  assert((await api('/admin/audit',{token:admin})).some(row => row.action === 'app_config.changed' && row.target === String(changed.revision)));
+  const restored = await api('/admin/app-config/restore',{method:'POST',token:admin,
+    body:{revision:changed.revision,target:initial.revision,reason:'Integration test'}});
+  assert(restored.revision > changed.revision);
+  assert.equal(restored.homeTitle,initial.homeTitle);
+  assert.equal(restored.checkoutEnabled,initial.checkoutEnabled);
+  assert.equal((await api('/admin/app-config/history',{token:admin}))[0].revision,restored.revision);
+});
+
+test('WhatsApp Business sends a code and verifies one client session without exposing its provider token',async (t) => {
+  const realFetch = globalThis.fetch;
+  const phoneNumberId = '123456789';
+  const accessToken = randomUUID();
+  const phone = '+7' + String(BigInt('0x' + unique.replaceAll('-','').slice(0,12)) % 10_000_000_000n).padStart(10,'0');
+  let sentCode;
+  t.mock.method(globalThis,'fetch',async (url,options) => {
+    if (!String(url).startsWith('https://graph.facebook.com/')) return realFetch(url,options);
+    assert.equal(options.headers.Authorization,'Bearer ' + accessToken);
+    if (options.method === 'GET') return Response.json({id:phoneNumberId,display_phone_number:'+7 700 000 00 00'});
+    const body = JSON.parse(options.body);
+    assert.equal(body.to,phone.slice(1));
+    assert.equal(body.template.name,'mclub_login');
+    sentCode = body.template.components[0].parameters[0].text;
+    assert.match(sentCode,/^[0-9]{8}$/);
+    assert.equal(body.template.components[1].parameters[0].text,sentCode);
+    return Response.json({messages:[{id:'fixture-message'}]});
+  });
+  process.env.MCLUB_WHATSAPP_KEY = '11'.repeat(32);
+  process.env.MCLUB_PHONE_CODE_KEY = '22'.repeat(32);
+  const previousMode = process.env.NODE_ENV;
+  try {
+    const connect = await api('/admin/whatsapp',{method:'PUT',token:admin,body:{
+      phoneNumberId,accessToken,templateName:'mclub_login',language:'ru',reason:'Integration test',
+    }});
+    assert.equal(connect.connected,true);
+    assert(!JSON.stringify(await api('/admin/whatsapp',{token:admin})).includes(accessToken));
+    const {rows:[stored]} = await db.query('SELECT token_ciphertext FROM whatsapp_connection');
+    assert(!stored.token_ciphertext.includes(accessToken));
+    assert.equal((await api('/auth/whatsapp/status')).available,true);
+    const start = await api('/auth/whatsapp/start',{method:'POST',body:{phone},status:202});
+    assert.deepEqual(Object.keys(start),['challengeId']);
+    await api('/auth/whatsapp/start',{method:'POST',body:{phone},status:429});
+    process.env.NODE_ENV = 'production';
+    const verify = (code,status) => api('/auth/whatsapp/verify',{
+      method:'POST',body:{challengeId:start.challengeId,code},status});
+    await verify(sentCode === '00000000' ? '10000000' : '00000000',401);
+    const client = await verify(sentCode,200);
+    assert.equal((await api('/me',{token:client.token})).role,'client');
+    await verify(sentCode,401);
+    await api('/auth/register',{method:'POST',body:{email:email('blocked'),password},status:403});
+    if (previousMode === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousMode;
+    await api('/admin/whatsapp',{method:'DELETE',token:admin,body:{reason:'Integration test'},status:204});
+    assert.equal((await api('/auth/whatsapp/status')).available,false);
+  } finally {
+    delete process.env.MCLUB_WHATSAPP_KEY;
+    delete process.env.MCLUB_PHONE_CODE_KEY;
+    if (previousMode === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previousMode;
+  }
+});

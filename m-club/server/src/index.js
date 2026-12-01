@@ -1,5 +1,6 @@
 import { app } from './server.js';
 import { validateProductionConfig } from './email-auth.js';
+import { pollKaspi } from './kaspi/subscriptions.js';
 import { db } from './db.js';
 
 validateProductionConfig();
@@ -13,6 +14,17 @@ server.once('error', async error => {
   process.exitCode = 1;
   await db.end();
 });
+let checking = false;
+const reconcile = setInterval(async () => {
+  if (checking) return;
+  checking = true;
+  try {await pollKaspi();} catch {console.error('Kaspi reconciliation unavailable');}
+  finally {checking = false;}
+},5000);
+reconcile.unref();
 for (const signal of ['SIGINT', 'SIGTERM']) {
-  process.once(signal, () => server.close(() => db.end()));
+  process.once(signal, () => {
+    clearInterval(reconcile);
+    server.close(() => db.end());
+  });
 }

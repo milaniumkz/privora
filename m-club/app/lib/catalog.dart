@@ -208,6 +208,21 @@ class ApiCatalog implements Catalog {
     phone = null;
   }
 
+  Future<Json> subscriptionPlans() async {
+    final response = await _request('GET', '/subscription/plans');
+    return jsonDecode(response.body) as Json;
+  }
+
+  Future<Json?> subscriptionPayment({int? months}) => _asViewer((token) async {
+    final result = await _request(
+      months == null ? 'GET' : 'POST',
+      '/me/subscription/payment',
+      token: token,
+      body: months == null ? null : {'months': months},
+    );
+    return jsonDecode(result.body) as Json?;
+  });
+
   Future<Json> entitlement() => _asViewer((token) async {
     final response = await _request('GET', '/me/entitlement', token: token);
     return jsonDecode(response.body) as Json;

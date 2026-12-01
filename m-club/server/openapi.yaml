@@ -2079,6 +2079,172 @@ paths:
       responses:
         '200':
           description: Сохранено
+  /v1/admin/kaspi:
+    get:
+      summary: Статус кассы Kaspi
+      responses:
+        '200':
+          description: Успешно
+      security:
+      - bearer: []
+      description: 'Роль: admin'
+  /v1/admin/kaspi/start:
+    post:
+      summary: Запросить SMS кассира
+      responses:
+        '200':
+          description: Успешно
+      security:
+      - bearer: []
+      description: 'Роль: admin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                phone:
+                  type: string
+              required:
+              - phone
+  /v1/admin/kaspi/verify:
+    post:
+      summary: Подтвердить SMS кассира
+      responses:
+        '200':
+          description: Успешно
+      security:
+      - bearer: []
+      description: 'Роль: admin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                code:
+                  type: string
+              required:
+              - code
+  /v1/admin/kaspi/organization:
+    put:
+      summary: Выбрать доступную организацию
+      responses:
+        '200':
+          description: Успешно
+      security:
+      - bearer: []
+      description: 'Роль: admin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                id:
+                  type: string
+              required:
+              - id
+  /v1/admin/kaspi/check:
+    post:
+      summary: Проверить банковскую сессию
+      responses:
+        '200':
+          description: Успешно
+      security:
+      - bearer: []
+      description: 'Роль: admin'
+  /v1/admin/subscription/plans:
+    get:
+      summary: Все тарифы
+      responses:
+        '200':
+          description: Успешно
+      security:
+      - bearer: []
+      description: 'Роль: admin'
+  /v1/admin/subscription/plans/{months}:
+    put:
+      summary: Сохранить тариф
+      responses:
+        '200':
+          description: Успешно
+      security:
+      - bearer: []
+      description: 'Роль: admin'
+      parameters:
+      - name: months
+        in: path
+        required: true
+        schema:
+          type: integer
+          enum:
+          - 1
+          - 6
+          - 12
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                amount:
+                  type: integer
+                active:
+                  type: boolean
+                reason:
+                  type: string
+              required:
+              - amount
+              - active
+              - reason
+  /v1/admin/subscription/payments:
+    get:
+      summary: Последние платежи Kaspi
+      responses:
+        '200':
+          description: Успешно
+      security:
+      - bearer: []
+      description: 'Роль: admin'
+  /v1/subscription/plans:
+    get:
+      summary: Доступные тарифы и состояние Kaspi
+      responses:
+        '200':
+          description: Успешно
+  /v1/me/subscription/payment:
+    get:
+      summary: Статус последнего платежа клиента
+      responses:
+        '200':
+          description: Успешно
+      security:
+      - bearer: []
+      description: 'Роль: client'
+    post:
+      summary: Создать или вернуть открытый платёж Kaspi
+      responses:
+        '200':
+          description: Успешно
+      security:
+      - bearer: []
+      description: 'Роль: client'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                months:
+                  type: integer
+              required:
+              - months
 components:
   securitySchemes:
     bearer:

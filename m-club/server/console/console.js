@@ -31,6 +31,15 @@ const scoped = (title, method, path = '', fields = []) => ({ title, method, path
 const action = (title, method, path, ...fields) => ({ title, method, path: typeof path === 'function' ? path : () => path, fields });
 
 const adminActions = [
+  action('Kaspi · статус подключения','GET','/admin/kaspi'),
+  action('Kaspi · получить SMS','POST','/admin/kaspi/start',field('phone','Номер кассира','tel')),
+  action('Kaspi · подтвердить SMS','POST','/admin/kaspi/verify',field('code','Код из SMS','password')),
+  action('Kaspi · выбрать организацию','PUT','/admin/kaspi/organization',id),
+  action('Kaspi · проверить связь','POST','/admin/kaspi/check'),
+  action('Kaspi · тарифы','GET','/admin/subscription/plans'),
+  action('Kaspi · сохранить тариф','PUT',d => '/admin/subscription/plans/' + url(d.months),
+    field('months','Месяцев','text',['1','6','12']),field('amount','Цена, ₸','number'),active,reason),
+  action('Kaspi · платежи','GET','/admin/subscription/payments'),
   action('История настроек приложения','GET','/admin/app-config/history'),
   action('Восстановить настройки','POST','/admin/app-config/restore',
     field('revision','Текущая версия','number'),field('target','Версия для восстановления','number'),reason),
@@ -164,7 +173,16 @@ function createForm(definition) {
     } else {
       input.type = spec.type === 'decimal' ? 'number' : spec.type;
       if (spec.type === 'decimal') { input.step = 'any'; input.min = 0; input.max = 1; }
-      if (spec.type === 'password') { input.minLength = 12; input.autocomplete = 'new-password'; }
+      if (spec.type === 'password') {
+        if (spec.name === 'code') {
+          input.pattern = '[0-9]{4,8}';
+          input.inputMode = 'numeric';
+          input.autocomplete = 'one-time-code';
+        } else {
+          input.minLength = 12;
+          input.autocomplete = 'new-password';
+        }
+      }
     }
     label.append(input);
     form.append(label);

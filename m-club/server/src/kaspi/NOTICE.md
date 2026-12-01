@@ -1,0 +1,1 @@
+The Kaspi Pay mobile-protocol adapter in protocol.cjs and crypto.cjs comes from the supplied MTaxi archive and derives from https://github.com/tapter-dev/kaspi-pos-automation at commit 9b0000d38716a7c4b36867a5642a4768a3a4552f. See LICENSE. The original integration is third-party automation. Commercial use and current bank compatibility require confirmation.

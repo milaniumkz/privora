@@ -1,5 +1,9 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'catalog.dart';
 
@@ -22,7 +26,7 @@ String actionError(Object error) {
   };
 }
 
-class AccountActions extends StatelessWidget {
+class AccountActions extends StatefulWidget {
   const AccountActions({
     super.key,
     required this.api,
@@ -32,6 +36,15 @@ class AccountActions extends StatelessWidget {
   final VoidCallback onSessionChanged;
 
   @override
+  State<AccountActions> createState() => _AccountActionsState();
+}
+
+class _AccountActionsState extends State<AccountActions> {
+  Future<Json>? _entitlement;
+  ApiCatalog get api => widget.api;
+  VoidCallback get onSessionChanged => widget.onSessionChanged;
+
+  @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
@@ -39,7 +52,7 @@ class AccountActions extends StatelessWidget {
         Text(api.phone ?? ''),
         const SizedBox(height: 12),
         FutureBuilder<Json>(
-          future: api.entitlement(),
+          future: _entitlement ??= api.entitlement(),
           builder: (context, snapshot) => Text(
             snapshot.hasError
                 ? 'Статус членства недоступен.'
@@ -49,6 +62,17 @@ class AccountActions extends StatelessWidget {
                 ? 'Право на скидку активно.'
                 : 'Активного права на скидку пока нет.',
           ),
+        ),
+        SubscriptionCheckout(
+          key: ValueKey(api.phone),
+          api: api,
+          onPaid: () {
+            if (mounted) {
+              setState(() {
+                _entitlement = api.entitlement();
+              });
+            }
+          },
         ),
         OutlinedButton(
           onPressed: () => showDialog<void>(
@@ -61,7 +85,10 @@ class AccountActions extends StatelessWidget {
           onPressed: () async {
             try {
               await api.signOut();
-              if (context.mounted) onSessionChanged();
+              if (context.mounted) {
+                _entitlement = null;
+                onSessionChanged();
+              }
             } catch (error) {
               if (context.mounted) {
                 ScaffoldMessenger.of(
@@ -455,5 +482,163 @@ class _QrScannerPageState extends State<_QrScannerPage> {
         }
       },
     ),
+  );
+}
+
+class SubscriptionCheckout extends StatefulWidget {
+  const SubscriptionCheckout({
+    super.key,
+    required this.api,
+    required this.onPaid,
+  });
+  final ApiCatalog api;
+  final VoidCallback onPaid;
+
+  @override
+  State<SubscriptionCheckout> createState() => _SubscriptionCheckoutState();
+}
+
+class _SubscriptionCheckoutState extends State<SubscriptionCheckout> {
+  late final _plans = widget.api.subscriptionPlans();
+  Json? _payment;
+  Timer? _timer;
+  bool _busy = false;
+  bool _checking = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_check());
+    _timer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (['creating', 'pending'].contains(_payment?['status'])) {
+        unawaited(_check());
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _check() async {
+    if (_checking || _busy) return;
+    _checking = true;
+    try {
+      final payment = await widget.api.subscriptionPayment();
+      if (mounted) {
+        final newlyPaid =
+            _payment?['status'] != 'paid' && payment?['status'] == 'paid';
+        setState(() => _payment = payment);
+        if (newlyPaid) widget.onPaid();
+      }
+    } catch (_) {
+      // Keep the last confirmed state and retry while the payment is open.
+    } finally {
+      _checking = false;
+    }
+  }
+
+  Uri? _paymentLink(Json? payment) {
+    final raw = payment?['paymentUrl'];
+    final link = raw is String ? Uri.tryParse(raw) : null;
+    if (link == null ||
+        link.scheme != 'https' ||
+        link.host != 'pay.kaspi.kz' ||
+        link.userInfo.isNotEmpty ||
+        link.hasPort) {
+      return null;
+    }
+    return link;
+  }
+
+  Future<void> _open(Uri link) async {
+    try {
+      final opened = await launchUrl(
+        link,
+        mode: LaunchMode.externalApplication,
+        webOnlyWindowName: '_blank',
+      );
+      if (opened) return;
+    } catch (_) {
+      // The displayed link remains available for a direct retry.
+    }
+    if (mounted) {
+      setState(
+        () => _error =
+            'Не удалось открыть Kaspi. Нажмите «Открыть Kaspi» ещё раз.',
+      );
+    }
+  }
+
+  Future<void> _pay(int months) async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final payment = await widget.api.subscriptionPayment(months: months);
+      if (!mounted) return;
+      setState(() => _payment = payment);
+      final link = _paymentLink(payment);
+      if (link != null) await _open(link);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _error = 'Оплата пока недоступна. Попробуйте позже.');
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<Json>(
+    future: _plans,
+    builder: (context, snapshot) {
+      final data = snapshot.data;
+      if (data == null || (!kIsWeb && data['nativeEnabled'] != true)) {
+        return const SizedBox.shrink();
+      }
+      final status = _payment?['status'];
+      final pending = ['creating', 'pending', 'unknown'].contains(status);
+      final link = _paymentLink(_payment);
+      final plans = (data['plans'] as List).cast<Json>();
+      if (plans.isEmpty && !pending) return const SizedBox.shrink();
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text('Подписка M Club'),
+          if (status == 'paid')
+            const Text('Оплата подтверждена. Подписка зачислена.'),
+          if (status == 'creating') const Text('Готовим ссылку Kaspi…'),
+          if (status == 'pending')
+            const Text('Проверяем оплату автоматически.'),
+          if (status == 'unknown')
+            const Text(
+              'Статус проверяет поддержка. Повторная оплата недоступна.',
+            ),
+          if (link != null)
+            FilledButton(
+              onPressed: _busy ? null : () => _open(link),
+              child: const Text('Открыть Kaspi'),
+            ),
+          if (pending)
+            TextButton(onPressed: _check, child: const Text('Проверить статус'))
+          else if (data['available'] == true)
+            for (final plan in plans)
+              OutlinedButton(
+                onPressed: _busy ? null : () => _pay(plan['months'] as int),
+                child: Text(
+                  'Оплатить в Kaspi · ${plan['months']} мес. · ${tenge(plan['amount'] as int)}',
+                ),
+              )
+          else
+            const Text('Касса Kaspi пока не подключена.'),
+          if (_error != null) Text(_error!),
+        ],
+      );
+    },
   );
 }

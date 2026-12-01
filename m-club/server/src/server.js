@@ -1,5 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import express from 'express';
+import { connectionRoutes } from './kaspi/connect.js';
+import { subscriptionRoutes } from './kaspi/subscriptions.js';
 import { settings } from './app-settings.js';
 import { whatsapp } from './whatsapp-auth.js';
 import { accounts } from './accounts.js';
@@ -33,7 +35,7 @@ app.use('/console', (_req,res,next) => {
   res.set('Content-Security-Policy', "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   next();
 }, express.static(fileURLToPath(new URL('../console/', import.meta.url))));
-app.use('/v1',catalog,accounts,management,redemptions,settings,whatsapp);
+app.use('/v1',catalog,accounts,management,redemptions,settings,whatsapp,connectionRoutes(),subscriptionRoutes());
 app.get('/health',async (_req,res) => {
   try {
     await db.query('SELECT 1 FROM cities LIMIT 1');

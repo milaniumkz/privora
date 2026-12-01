@@ -134,3 +134,32 @@ CREATE TABLE IF NOT EXISTS phone_challenges (
 ALTER TABLE phone_challenges
   ADD COLUMN IF NOT EXISTS send_day date NOT NULL DEFAULT CURRENT_DATE,
   ADD COLUMN IF NOT EXISTS sends_today integer NOT NULL DEFAULT 1 CHECK (sends_today BETWEEN 1 AND 10);
+
+CREATE TABLE IF NOT EXISTS kaspi_connection (
+  singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+  state text NOT NULL
+);
+CREATE TABLE IF NOT EXISTS subscription_plans (
+  months integer PRIMARY KEY CHECK (months IN (1,6,12)),
+  amount integer NOT NULL CHECK (amount BETWEEN 1 AND 1000000),
+  active boolean NOT NULL DEFAULT false
+);
+CREATE TABLE IF NOT EXISTS subscription_payments (
+  id uuid PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES accounts,
+  months integer NOT NULL CHECK (months IN (1,6,12)),
+  amount integer NOT NULL CHECK (amount BETWEEN 1 AND 1000000),
+  organization_id text NOT NULL,
+  state text NOT NULL CHECK (state IN ('creating','unknown','pending','paid','closed')),
+  bank_id text,
+  payment_url text,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  next_check_at timestamptz NOT NULL DEFAULT now(),
+  paid_at timestamptz,
+  UNIQUE (organization_id,bank_id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS subscription_one_open ON subscription_payments (account_id)
+  WHERE state IN ('creating','unknown','pending');
+CREATE INDEX IF NOT EXISTS subscription_reconcile ON subscription_payments (next_check_at) WHERE state='pending';
+INSERT INTO subscription_plans (months,amount,active) VALUES (1,1,true),(6,2,true),(12,3,true)
+ON CONFLICT (months) DO NOTHING;

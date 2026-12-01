@@ -299,3 +299,116 @@ test('WhatsApp Business sends a code and verifies one client session without exp
     else process.env.NODE_ENV = previousMode;
   }
 });
+
+test('Kaspi cashier joins, a single link opens, and only a bound bank operation extends membership',async () => {
+  const express = (await import('express')).default;
+  const {connectionRoutes} = await import('../src/kaspi/connect.js');
+  const {subscriptionRoutes,pollKaspi} = await import('../src/kaspi/subscriptions.js');
+  const cashier = {tokenSN:'fixture-bank-token',secretB64:'fixture-bank-secret',
+    organizationId:'9981',organizationIin:'456789000000',orgName:'Fixture organization',
+    organizations:[{id:'9981',name:'Fixture organization'}]};
+  const bankId = String(BigInt('0x' + unique.replaceAll('-','').slice(0,12)) + 100000n);
+  let calls = 0;
+  let ambiguous = false;
+  let amount = 0;
+  let detailsAmount = 2;
+  let providerStatus = 'Wait';
+  const bank = () => ({
+    init:async () => ({processId:'fixture-process'}),
+    sendPhone:async () => {},
+    verify:async (_attempt,code) => {assert.equal(code,'123456'); return cashier;},
+    check:async () => true,
+    createPaymentLink:async (_session,order) => {
+      calls++;
+      amount = order.amount;
+      if (ambiguous) throw new Error('fixture timeout');
+      await new Promise(resolve=>setTimeout(resolve,20));
+      return {operationId:bankId,paymentUrl:'https://pay.kaspi.kz/pay/fixture-test'};
+    },
+    testLinkStatus:async () => ({Status:providerStatus,QrOperationId:bankId,Amount:2}),
+    qrOperationDetails:async () => ({QrOperationId:bankId,OrganizationIdn:cashier.organizationIin,Amount:detailsAmount}),
+  });
+  const previousBase = base;
+  const fixture = express();
+  fixture.use(express.json());
+  fixture.use('/v1',connectionRoutes(bank),subscriptionRoutes(bank));
+  fixture.use((error,_req,res,_next) => res.status(error.status ?? 500).json({error:error.message}));
+  const service = fixture.listen(0,'127.0.0.1');
+  await once(service,'listening');
+  process.env.MCLUB_KASPI_POS_ENABLED = '1';
+  process.env.MCLUB_KASPI_POS_KEY = '33'.repeat(32);
+  let connection;
+  try {
+    const member = (await api('/auth/register',{method:'POST',body:{email:email('kaspi-member'),password},status:201})).token;
+    const {id} = await api('/me',{token:member});
+    base = 'http://127.0.0.1:' + service.address().port;
+    await db.query('DELETE FROM kaspi_connection');
+    await api('/admin/kaspi/start',{method:'POST',token:member,body:{phone:'+77000000000'},status:403});
+    const challenge = await api('/admin/kaspi/start',{method:'POST',token:admin,body:{phone:'+77000000000'}});
+    assert(challenge.challengeId);
+    connection = await api('/admin/kaspi/verify',{method:'POST',token:admin,body:{code:'123456'}});
+    assert.equal(connection.organization.id,cashier.organizationId);
+    assert(!JSON.stringify(connection).includes(cashier.tokenSN));
+    assert.equal((await api('/admin/kaspi/check',{method:'POST',token:admin})).active,true);
+    for (const [months,value] of [[1,1],[6,2],[12,3]]) {
+      await api('/admin/subscription/plans/'+months,{method:'PUT',token:admin,
+        body:{amount:value,active:true,reason:'Fixture price'}});
+    }
+    assert.deepEqual((await api('/subscription/plans')).plans,[{months:1,amount:1},{months:6,amount:2},{months:12,amount:3}]);
+    const pay = () => api('/me/subscription/payment',{method:'POST',token:member,body:{months:6,amount:10000}});
+    const order = await Promise.all([pay(),pay()]);
+    assert.equal(order[0].id,order[1].id);
+    assert.equal(calls,1);
+    assert.equal(amount,2);
+    assert.equal((await api('/me/subscription/payment',{token:member})).paymentUrl,'https://pay.kaspi.kz/pay/fixture-test');
+    const due = () => db.query('UPDATE subscription_payments SET next_check_at=now() WHERE id=$1',[order[0].id]);
+    await pollKaspi(bank);
+    assert.equal((await api('/me/subscription/payment',{token:member})).status,'pending');
+    providerStatus = 'Processed';
+    detailsAmount = 3;
+    await due();
+    await pollKaspi(bank);
+    assert.equal((await db.query('SELECT account_id FROM entitlements WHERE account_id=$1',[id])).rowCount,0);
+    detailsAmount = 2;
+    await due();
+    await Promise.all([pollKaspi(bank),pollKaspi(bank)]);
+    assert.equal((await api('/me/subscription/payment',{token:member})).status,'paid');
+    const {rows:[right]} = await db.query(`SELECT commercial,expires_at,
+      expires_at BETWEEN now()+interval '6 months'-interval '1 minute'
+      AND now()+interval '6 months'+interval '1 minute' AS exact_term FROM entitlements WHERE account_id=$1`,[id]);
+    assert.equal(right.commercial,true);
+    assert.equal(right.exact_term,true);
+    await due();
+    await pollKaspi(bank);
+    assert.deepEqual((await db.query('SELECT expires_at FROM entitlements WHERE account_id=$1',[id])).rows[0].expires_at,right.expires_at);
+    base = previousBase;
+    assert.equal((await api('/me/entitlement',{token:member})).active,true);
+    process.env.MCLUB_REAL_REDEMPTIONS = '1';
+    try {
+      await api('/partner/branches/forma-center/staff',{method:'POST',token:admin,status:201,
+        body:{email:email('kaspi-pilot-cashier'),password,role:'cashier',reason:'Combined flow'}});
+      const operator = await login('kaspi-pilot-cashier');
+      const ticket = await api('/partner/branches/forma-center/qr-challenges',{method:'POST',token:operator,status:201,
+        body:{offerId:'forma',receipt:'kaspi-' + unique,amount:1500}});
+      await api('/redemptions/reserve',{method:'POST',token:member,body:{code:ticket.code}});
+      const receipt = await api('/partner/qr-challenges/' + ticket.id + '/confirm',{method:'POST',token:operator});
+      assert.equal(receipt.discount,225);
+      assert.equal((await api('/me/redemptions',{token:member}))[0].status,'confirmed');
+    } finally {
+      delete process.env.MCLUB_REAL_REDEMPTIONS;
+    }
+    const another = (await api('/auth/register',{method:'POST',body:{email:email('kaspi-unknown'),password},status:201})).token;
+    base = 'http://127.0.0.1:' + service.address().port;
+    ambiguous = true;
+    const uncertain = () => api('/me/subscription/payment',{method:'POST',token:another,body:{months:1}});
+    const first = await uncertain();
+    assert.equal(first.status,'unknown');
+    assert.deepEqual(await uncertain(),first);
+    assert.equal(calls,2);
+  } finally {
+    base = previousBase;
+    delete process.env.MCLUB_KASPI_POS_ENABLED;
+    delete process.env.MCLUB_KASPI_POS_KEY;
+    await new Promise(resolve=>service.close(resolve));
+  }
+});

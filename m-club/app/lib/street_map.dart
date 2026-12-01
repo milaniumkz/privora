@@ -113,6 +113,18 @@ class _StreetMapState extends State<StreetMap> {
   @override
   Widget build(BuildContext context) {
     final initial = widget.initialViewport;
+    final partnerPoints = [
+      for (final partner in widget.partners)
+        if (partner.latitude != null && partner.longitude != null)
+          LatLng(partner.latitude!, partner.longitude!),
+    ];
+    final startingView = partnerPoints.isEmpty
+        ? null
+        : CameraFit.coordinates(
+            coordinates: [_cityCenter, ...partnerPoints],
+            padding: const EdgeInsets.all(54),
+            maxZoom: 14,
+          );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -126,6 +138,7 @@ class _StreetMapState extends State<StreetMap> {
                   key: const ValueKey('osm-map'),
                   mapController: _controller,
                   options: MapOptions(
+                    initialCameraFit: initial == null ? startingView : null,
                     initialCenter: initial?.center ?? _cityCenter,
                     initialZoom:
                         initial?.zoom ??
@@ -153,9 +166,7 @@ class _StreetMapState extends State<StreetMap> {
                   children: [
                     TileLayer(
                       urlTemplate:
-                          'https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
-                      fallbackUrl:
-                          'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                          'https://a.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png',
                       userAgentPackageName: 'kz.milanium.m_club',
                     ),
                     MarkerLayer(
@@ -198,7 +209,8 @@ class _StreetMapState extends State<StreetMap> {
                     ),
                     SimpleAttributionWidget(
                       source: const Text(
-                        '© OpenStreetMap contributors · © CARTO',
+                        'OpenStreetMap contributors · HOT',
+                        style: TextStyle(fontSize: 10),
                       ),
                       onTap: () => launchUrl(
                         Uri.https('www.openstreetmap.org', '/copyright'),

@@ -69,11 +69,14 @@ class _ClubShellState extends State<ClubShell> {
   late Future<CatalogData> _load;
   String? _chosenCity;
   Future<Json>? _cashierCapabilities;
-  Future<MembershipSummary>? _membership;
+  Future<MembershipSummary?>? _membership;
 
   void _loadMembership() {
     if (widget.catalog case final ApiCatalog api when api.signedIn) {
-      _membership = api.membershipSummary();
+      _membership = api.membershipSummary().then<MembershipSummary?>(
+        (summary) => summary,
+        onError: (Object _) => null,
+      );
     } else {
       _membership = null;
     }
@@ -233,40 +236,46 @@ class _ClubShellState extends State<ClubShell> {
                     const SizedBox(width: 8),
                     if (city != null)
                       Flexible(
-                        child: OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            backgroundColor: const Color(0xfff9fcf8),
-                            side: const BorderSide(color: outline),
-                            padding: const EdgeInsets.symmetric(horizontal: 12),
-                            foregroundColor: ink,
-                          ),
-                          onPressed: () =>
-                              _chooseCity(data!.cities, _cityId(data)),
-                          icon: const Icon(
-                            LucideIcons.mapPin,
-                            size: 15,
-                            color: leaf,
-                          ),
-                          label: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Flexible(
-                                child: Text(
-                                  city.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.bold,
-                                  ),
+                        child: Align(
+                          alignment: Alignment.centerRight,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                backgroundColor: const Color(0xfff9fcf8),
+                                side: const BorderSide(color: outline),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
                                 ),
+                                foregroundColor: ink,
                               ),
-                              const Icon(
-                                Icons.chevron_right,
+                              onPressed: () =>
+                                  _chooseCity(data!.cities, _cityId(data)),
+                              icon: const Icon(
+                                LucideIcons.mapPin,
                                 size: 15,
-                                color: muted,
+                                color: leaf,
                               ),
-                            ],
+                              label: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    city.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                  const Icon(
+                                    Icons.chevron_right,
+                                    size: 15,
+                                    color: muted,
+                                  ),
+                                ],
+                              ),
+                            ),
                           ),
                         ),
                       ),
@@ -320,7 +329,7 @@ class _ClubShellState extends State<ClubShell> {
                 'Открывай места. Экономь на любимом.',
           ),
           if (data.config['showMembershipCard'] != false)
-            FutureBuilder<MembershipSummary>(
+            FutureBuilder<MembershipSummary?>(
               future: _membership,
               builder: (context, snapshot) => MembershipCard(
                 summary: snapshot.data,
@@ -869,9 +878,12 @@ class CategoryPicker extends StatelessWidget {
                         : outline,
                   ),
                   shape: const StadiumBorder(),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 5,
-                    vertical: 6,
+                  padding: EdgeInsets.symmetric(
+                    horizontal: (5 + (constraints.maxWidth - 276) / 8).clamp(
+                      5.0,
+                      14.0,
+                    ),
+                    vertical: 8,
                   ),
                   labelPadding: const EdgeInsets.symmetric(horizontal: 4),
                   labelStyle: TextStyle(

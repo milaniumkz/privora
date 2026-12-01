@@ -1,0 +1,68 @@
+import { Router } from 'express';
+import { rateLimit } from 'express-rate-limit';
+import { auth, identifier, passwordHash, session, verifyPassword } from './auth.js';
+import { db, transaction } from './db.js';
+import { one, requireThat, text } from './http.js';
+
+export const accounts = Router();
+const limit = rateLimit({windowMs:60_000,limit:30,standardHeaders:'draft-8',legacyHeaders:false,
+  message:{error:'too_many_requests'}});
+export function credentials(body) {
+  const email = text(body?.email,254).toLowerCase();
+  const password = body?.password;
+  requireThat(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && typeof password === 'string'
+    && password.length >= 12 && password.length <= 128,400,'invalid_credentials');
+  return {email,password};
+}
+
+accounts.post('/auth/guest', limit, async (_req,res) => {
+  const token = await transaction(async c => {
+    const id = identifier();
+    await c.query("INSERT INTO accounts (id,role) VALUES ($1,'guest')",[id]);
+    return session(c,id);
+  });
+  res.status(201).json({token,role:'guest'});
+});
+
+accounts.post('/auth/register', limit, async (req,res) => {
+  const {email,password} = credentials(req.body);
+  const hash = await passwordHash(password);
+  const token = await transaction(async c => {
+    const id = identifier();
+    await c.query("INSERT INTO accounts (id,email,password_hash,role) VALUES ($1,$2,$3,'client')",[id,email,hash]);
+    return session(c,id);
+  });
+  res.status(201).json({token,role:'client'});
+});
+
+const dummyHash = await passwordHash('invalid-login-placeholder');
+
+accounts.post('/auth/login', limit, async (req,res) => {
+  const {email,password} = credentials(req.body);
+  const user = await one(db,'SELECT id,password_hash,role FROM accounts WHERE email=$1 AND active',[email]);
+  const valid = await verifyPassword(password,user?.password_hash ?? dummyHash);
+  requireThat(user && valid,401,'invalid_credentials');
+  res.json({token:await session(db,user.id),role:user.role});
+});
+
+accounts.post('/auth/logout', auth(), async (req,res) => {
+  await db.query('DELETE FROM sessions WHERE token_hash=$1',[req.tokenHash]);
+  res.sendStatus(204);
+});
+
+accounts.get('/me/entitlement', auth(), async (req,res) => {
+  const row = await one(db,'SELECT expires_at AS "expiresAt", expires_at>now() AS active FROM entitlements WHERE account_id=$1',[req.user.id]);
+  res.json(row ?? {active:false,expiresAt:null});
+});
+
+accounts.get('/me/redemptions', auth('client'), async (req,res) => {
+  const {rows} = await db.query(`SELECT id,branch_id,amount,discount,status,confirmed_at FROM challenges
+    WHERE client_id=$1 AND status IN ('confirmed','reversed') ORDER BY confirmed_at DESC LIMIT 100`,[req.user.id]);
+  res.json(rows);
+});
+
+accounts.post('/support', auth(), async (req,res) => {
+  const row = await one(db,'INSERT INTO support_cases (account_id,message) VALUES ($1,$2) RETURNING id',
+    [req.user.id,text(req.body?.message,2000)]);
+  res.status(201).json(row);
+});

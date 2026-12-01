@@ -1,0 +1,78 @@
+CREATE TABLE IF NOT EXISTS cities (
+  id text PRIMARY KEY, name text NOT NULL UNIQUE
+);
+CREATE TABLE IF NOT EXISTS organizations (
+  id text PRIMARY KEY, name text NOT NULL, active boolean NOT NULL DEFAULT true
+);
+CREATE TABLE IF NOT EXISTS branches (
+  id text PRIMARY KEY, organization_id text NOT NULL REFERENCES organizations,
+  city_id text NOT NULL REFERENCES cities, name text NOT NULL,
+  address text NOT NULL, hours text NOT NULL, phone text NOT NULL,
+  x numeric NOT NULL CHECK (x BETWEEN 0 AND 1),
+  y numeric NOT NULL CHECK (y BETWEEN 0 AND 1),
+  active boolean NOT NULL DEFAULT true
+);
+CREATE TABLE IF NOT EXISTS accounts (
+  id uuid PRIMARY KEY, email text UNIQUE, password_hash text,
+  role text NOT NULL CHECK (role IN ('guest','client','owner','cashier','admin')),
+  active boolean NOT NULL DEFAULT true,
+  CHECK ((email IS NULL AND password_hash IS NULL) = (role = 'guest'))
+);
+CREATE TABLE IF NOT EXISTS memberships (
+  account_id uuid REFERENCES accounts ON DELETE CASCADE,
+  branch_id text REFERENCES branches, PRIMARY KEY (account_id, branch_id)
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash text PRIMARY KEY, account_id uuid NOT NULL REFERENCES accounts ON DELETE CASCADE,
+  expires_at timestamptz NOT NULL DEFAULT now() + interval '30 days'
+);
+CREATE TABLE IF NOT EXISTS offers (
+  id text PRIMARY KEY, branch_id text NOT NULL REFERENCES branches
+);
+CREATE TABLE IF NOT EXISTS offer_versions (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, offer_id text NOT NULL REFERENCES offers,
+  category text NOT NULL CHECK (category IN ('coffee','beauty','auto')),
+  description text NOT NULL, terms text NOT NULL, restrictions text NOT NULL, image text NOT NULL,
+  percent integer NOT NULL CHECK (percent BETWEEN 1 AND 100),
+  minimum integer NOT NULL CHECK (minimum >= 0),
+  maximum_discount integer CHECK (maximum_discount > 0),
+  status text NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','review','published','paused')),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS one_published_offer ON offer_versions (offer_id) WHERE status = 'published';
+CREATE TABLE IF NOT EXISTS favorites (
+  account_id uuid REFERENCES accounts ON DELETE CASCADE,
+  offer_id text REFERENCES offers, PRIMARY KEY (account_id, offer_id)
+);
+CREATE TABLE IF NOT EXISTS entitlements (
+  account_id uuid PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,
+  expires_at timestamptz NOT NULL
+);
+CREATE TABLE IF NOT EXISTS challenges (
+  id uuid PRIMARY KEY, code_hash text NOT NULL UNIQUE,
+  branch_id text NOT NULL REFERENCES branches, version_id bigint NOT NULL REFERENCES offer_versions,
+  cashier_id uuid NOT NULL REFERENCES accounts, client_id uuid REFERENCES accounts,
+  receipt text NOT NULL, amount integer NOT NULL CHECK (amount > 0),
+  discount integer NOT NULL CHECK (discount BETWEEN 0 AND amount),
+  status text NOT NULL DEFAULT 'issued' CHECK (status IN ('issued','reserved','confirmed','cancelled','expired','reversed')),
+  expires_at timestamptz NOT NULL DEFAULT now() + interval '120 seconds',
+  confirmed_at timestamptz
+);
+CREATE UNIQUE INDEX IF NOT EXISTS active_receipt ON challenges (branch_id, receipt)
+  WHERE status IN ('issued','reserved','confirmed');
+CREATE TABLE IF NOT EXISTS campaigns (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  branch_id text NOT NULL REFERENCES branches, title text NOT NULL,
+  status text NOT NULL DEFAULT 'requested' CHECK (status IN ('requested','approved','active','closed','rejected')),
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS support_cases (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  account_id uuid NOT NULL REFERENCES accounts, message text NOT NULL,
+  closed boolean NOT NULL DEFAULT false, created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS audit (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  actor_id uuid NOT NULL REFERENCES accounts, action text NOT NULL, target text NOT NULL,
+  reason text, created_at timestamptz NOT NULL DEFAULT now()
+);

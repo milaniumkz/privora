@@ -1,0 +1,144 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { readFile } from 'node:fs/promises';
+import { after, before, test } from 'node:test';
+import { identifier, passwordHash } from '../src/auth.js';
+import { db, transaction } from '../src/db.js';
+import { app } from '../src/server.js';
+
+let server, base, admin;
+const unique = randomUUID();
+const password = 'integration-only-password';
+const email = role => `${role}-${unique}@example.test`;
+
+async function api(path, {method = 'GET',token,body,status = 200} = {}) {
+  const result = await fetch(base + '/v1' + path,{
+    method,
+    headers:{...(token && {Authorization:'Bearer ' + token}),...(body && {'Content-Type':'application/json'})},
+    body:body && JSON.stringify(body),
+  });
+  const data = result.status === 204 ? null : await result.json();
+  assert.equal(result.status,status,JSON.stringify(data));
+  return data;
+}
+
+async function login(role) {
+  return (await api('/auth/login',{method:'POST',body:{email:email(role),password}})).token;
+}
+
+before(async () => {
+  if (process.env.MCLUB_TEST_DATABASE !== '1') throw new Error('Use a separate test database and set MCLUB_TEST_DATABASE=1');
+  process.env.MCLUB_DEMO_REDEMPTIONS = '1';
+  for (const file of ['schema','demo']) {
+    const sql = await readFile(new URL(`../sql/${file}.sql`,import.meta.url),'utf8');
+    await transaction(c => c.query(sql));
+  }
+  await db.query("INSERT INTO accounts (id,email,password_hash,role) VALUES ($1,$2,$3,'admin')",
+    [identifier(),email('admin'),await passwordHash(password)]);
+  server = app.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  base = 'http://127.0.0.1:' + server.address().port;
+  admin = await login('admin');
+});
+
+after(async () => {
+  if (server) await new Promise(resolve => server.close(resolve));
+  await db.end();
+});
+
+test('public catalog, bounds and isolated guest favorites', async () => {
+  const cities = await api('/cities');
+  assert(cities.some(city => city.id === 'almaty'));
+  const offers = await api('/offers?city=almaty&category=beauty&bbox=0,0,1,1');
+  assert(offers.some(offer => offer.id === 'line'));
+  assert(offers.every(offer => offer.category === 'beauty'));
+  assert.deepEqual(await api('/offers?city=astana'),[]);
+  assert.equal((await api('/offers/forma')).address,'ул. Байтурсынова, 78');
+  const first = (await api('/auth/guest',{method:'POST',status:201})).token;
+  const second = (await api('/auth/guest',{method:'POST',status:201})).token;
+  await api('/me/favorites/forma',{method:'PUT',token:first,status:204});
+  await api('/me/favorites/forma',{method:'PUT',token:first,status:204});
+  assert.deepEqual((await api('/me/favorites',{token:first})).map(row => row.id),['forma']);
+  assert.deepEqual(await api('/me/favorites',{token:second}),[]);
+  await api('/me/favorites/forma',{method:'DELETE',token:first,status:204});
+});
+
+test('branch scopes, offer moderation, test checkout, reports and reversal', async () => {
+  async function staff(branch,role,loginAs,token) {
+    return api(`/partner/branches/${branch}/staff`,{method:'POST',token,
+      body:{email:email(loginAs),password,role,reason:'Integration test'},status:201});
+  }
+  const ref = unique.slice(0,8);
+  const partnerId = 'partner-' + ref;
+  const branchId = 'branch-' + ref;
+  const offerId = 'offer-' + ref;
+  await api('/admin/partners',{method:'POST',token:admin,body:{id:partnerId,name:'Integration partner'},status:201});
+  await api('/admin/branches',{method:'POST',token:admin,status:201,body:{
+    id:branchId,organizationId:partnerId,cityId:'almaty',name:'Integration place',address:'Test address',
+    hours:'9–18',phone:'Test phone',x:.5,y:.5,
+  }});
+
+  await staff(branchId,'owner','owner',admin);
+  const owner = await login('owner');
+  const cashierAccount = await staff(branchId,'cashier','cashier',owner);
+  const cashier = await login('cashier');
+  assert.deepEqual((await api('/partner/branches',{token:cashier})).map(x=>x.id),[branchId]);
+  await api('/partner/branches/line-bostandyk/offers',{token:cashier,status:404});
+
+  const offer = await api(`/partner/branches/${branchId}/offers/${offerId}/versions`,{method:'POST',token:owner,status:201,
+    body:{category:'beauty',description:'Test offer',terms:'Test terms',restrictions:'Test restrictions',
+      image:'spa.jpg',percent:15,minimum:5000,maximumDiscount:1500}});
+  await api('/offers/' + offerId,{status:404});
+  await api(`/partner/offer-versions/${offer.id}/submit`,{method:'POST',token:owner,status:204});
+  await api(`/admin/offer-versions/${offer.id}/moderate`,{method:'POST',token:owner,body:{status:'published',reason:'Test'},status:403});
+  await api(`/admin/offer-versions/${offer.id}/moderate`,{method:'POST',token:admin,body:{status:'published',reason:'Test'},status:204});
+  const published = await api('/offers/' + offerId);
+  assert.equal(published.percent,15);
+  assert.equal(published.maximumDiscount,1500);
+
+  const client = (await api('/auth/register',{method:'POST',body:{email:email('client'),password},status:201})).token;
+  const {id:clientId} = await api('/me',{token:client});
+  const campaign = await api(`/partner/branches/${branchId}/campaigns`,{
+    method:'POST',token:owner,body:{title:'Campaign for test'},status:201});
+  await api(`/admin/campaigns/${campaign.id}`,{method:'PATCH',token:admin,
+    body:{status:'active',reason:'Test'},status:409});
+  await api(`/admin/campaigns/${campaign.id}`,{method:'PATCH',token:admin,
+    body:{status:'approved',reason:'Test'},status:204});
+  assert.equal((await api(`/partner/branches/${branchId}/campaigns`,{token:owner}))[0].status,'approved');
+
+  const ticket = await api('/support',{method:'POST',token:client,body:{message:'Integration test'},status:201});
+  await api(`/admin/support/${ticket.id}/close`,{method:'PATCH',token:admin,status:204});
+
+  const challenge = await api(`/partner/branches/${branchId}/demo-challenges`,{
+    method:'POST',token:cashier,body:{offerId,receipt:unique,amount:12000},status:201});
+  await api('/redemptions/demo/reserve',{method:'POST',token:client,body:{code:challenge.code},status:403});
+  await api(`/admin/demo-entitlements/${clientId}`,{method:'PUT',token:admin,body:{days:2,reason:'Test'},status:204});
+  const preview = await api('/redemptions/demo/preview',{method:'POST',token:client,body:{code:challenge.code}});
+  assert.equal(preview.discount,1500);
+  assert.equal(preview.total,10500);
+  await api('/redemptions/demo/reserve',{method:'POST',token:client,body:{code:challenge.code}});
+  assert.deepEqual(await api('/me/redemptions',{token:client}),[]);
+  const confirm = () => api(`/partner/demo-challenges/${challenge.id}/confirm`,{method:'POST',token:cashier});
+  assert.deepEqual(await Promise.all([confirm(),confirm()]),[
+    {...preview,status:'confirmed'},{...preview,status:'confirmed'},
+  ]);
+  assert.equal((await api(`/partner/branches/${branchId}/reports`,{token:owner})).confirmed,1);
+  await api(`/partner/demo-challenges/${challenge.id}/reverse`,{method:'POST',token:owner,body:{reason:'Test'}});
+  assert.equal((await api(`/partner/branches/${branchId}/reports`,{token:owner})).reversed,1);
+  const csv = await fetch(base + `/v1/partner/branches/${branchId}/reports?format=csv`,
+    {headers:{Authorization:'Bearer ' + owner}});
+  assert.equal(csv.status,200);
+  assert.equal(await csv.text(),'confirmed,reversed,savings\n0,1,0\n');
+
+  const unfinished = await api(`/partner/branches/${branchId}/demo-challenges`,{
+    method:'POST',token:cashier,body:{offerId,receipt:unique + '-2',amount:12000},status:201});
+  await api(`/admin/partners/${partnerId}`,{method:'PATCH',token:admin,
+    body:{active:false,reason:'Test'},status:204});
+  await api('/offers/' + offerId,{status:404});
+  await api('/redemptions/demo/reserve',{method:'POST',token:client,body:{code:unfinished.code},status:409});
+
+  await api(`/partner/branches/${branchId}/staff/${cashierAccount.id}`,{method:'DELETE',token:owner,
+    body:{reason:'Test'},status:204});
+  assert.deepEqual(await api('/partner/branches',{token:cashier}),[]);
+});

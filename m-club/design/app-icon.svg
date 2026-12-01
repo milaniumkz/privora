@@ -1,7 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 260" role="img" aria-label="M Club">
-<defs><linearGradient id="g" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#3A9775"/><stop offset="1" stop-color="#194E40"/></linearGradient></defs>
-<rect width="260" height="260" rx="64" fill="#277d61"/>
-<path d="M50 179V84q0-14 12-3l65 60 63-61q12-11 12 3v96" stroke="#FCFCF3" stroke-width="18" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
-<path d="M50 177l49-46 28 27 28-27" stroke="#BCE5CC" stroke-width="12" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
-<circle cx="202" cy="179" r="9" fill="#BCE5CC"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="M Club"><rect width="256" height="256" rx="61" fill="#2b604b"/><g transform="translate(47 47) scale(1.265)"><path d="M64 9c-25 0-45 20-45 45 0 26 27 53 45 67 18-14 45-41 45-67C109 29 89 9 64 9Z" fill="#d7ecdc"/><path d="M44 70V39L64 56L84 39V70" fill="none" stroke="#2b604b" stroke-width="7.8" stroke-linejoin="round" stroke-linecap="round"/></g></svg>

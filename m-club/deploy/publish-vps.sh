@@ -146,8 +146,8 @@ server {
 }
 NGINX
 write_nginx "$https_config"
-curl --noproxy '*' --resolve "$app:443:127.0.0.1" -fsS "https://$app/health" | grep -Fx '{"status":"ok"}'
-curl --noproxy '*' --resolve "$admin:443:127.0.0.1" -fsS "https://$admin/console/" -o /dev/null
+curl --noproxy '*' --retry 7 --retry-all-errors --retry-delay 2 --max-time 8 --resolve "$app:443:127.0.0.1" -fsS "https://$app/health" | grep -Fx '{"status":"ok"}'
+curl --noproxy '*' --retry 7 --retry-all-errors --retry-delay 2 --max-time 8 --resolve "$admin:443:127.0.0.1" -fsS "https://$admin/console/" -o /dev/null
 if grep -qx 'MCLUB_STAFF_LOGIN_DISABLED=1' .env; then
   echo 'Published in catalog-only mode; staff login is disabled pending SMTP configuration'
 fi

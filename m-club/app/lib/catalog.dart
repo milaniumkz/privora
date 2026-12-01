@@ -99,6 +99,14 @@ class CatalogData {
   final Json config;
 }
 
+class MembershipSummary {
+  const MembershipSummary(this.active, this.expires, this.savings);
+
+  final bool active;
+  final DateTime? expires;
+  final int savings;
+}
+
 abstract interface class Catalog {
   Future<CatalogData> load();
   Future<void> setFavorite(String id, bool favorite);
@@ -264,6 +272,30 @@ class ApiCatalog implements Catalog {
   Future<List<Json>> history() =>
       _asViewer((token) => _list('/me/redemptions', token: token));
 
+  Future<MembershipSummary> membershipSummary() async {
+    final (entitlementData, redemptions) = await (
+      entitlement(),
+      history(),
+    ).wait;
+    final now = DateTime.now();
+    var savings = 0;
+    for (final redemption in redemptions) {
+      final date = DateTime.tryParse(
+        redemption['confirmed_at'] as String? ?? '',
+      )?.toLocal();
+      if (redemption['status'] == 'confirmed' &&
+          date?.year == now.year &&
+          date?.month == now.month) {
+        savings += (redemption['discount'] as num?)?.toInt() ?? 0;
+      }
+    }
+    return MembershipSummary(
+      entitlementData['active'] == true,
+      DateTime.tryParse(entitlementData['expiresAt'] as String? ?? ''),
+      savings,
+    );
+  }
+
   Future<void> sendSupport(String message) async {
     await _asViewer(
       (token) => _request(
@@ -305,7 +337,9 @@ class ApiCatalog implements Catalog {
     final lists = await Future.wait([
       _list('/cities'),
       _list('/offers'),
-      _asViewer((token) => _list('/me/favorites', token: token)),
+      _asViewer(
+        (token) => _list('/me/favorites', token: token),
+      ).catchError((Object _) => <Json>[]),
     ]);
     return CatalogData(
       lists[0]

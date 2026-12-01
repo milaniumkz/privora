@@ -169,6 +169,7 @@ void main() {
           'homeTitle': 'Коммерческая главная',
           'announcement': 'Обновление каталога',
           'featuredOfferId': 'line',
+          'showMembershipCard': false,
         };
       await tester.pumpWidget(MClubApp(catalog: catalog));
       await tester.pumpAndSettle();
@@ -178,44 +179,54 @@ void main() {
       catalog.config = {
         'homeTitle': 'Новая главная',
         'defaultCityId': 'astana',
+        'showMembershipCard': false,
       };
-      await tester.tap(find.text('Обновить'));
+      await tester.drag(find.byType(ListView), const Offset(0, 380));
       await tester.pumpAndSettle();
       expect(find.text('Новая главная'), findsOneWidget);
       expect(find.text('Астана'), findsOneWidget);
       expect(find.text('В этом городе пока нет партнёров.'), findsOneWidget);
     },
   );
-  testWidgets('пять круглых вкладок помещаются на экране шириной 320', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(320, 680);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.pumpWidget(MClubApp(catalog: TestCatalog()));
-    await tester.pumpAndSettle();
-    for (final (id, label) in [
-      ('home', 'Главная'),
-      ('map', 'Карта'),
-      ('qr', 'QR'),
-      ('saved', 'Избранное'),
-      ('profile', 'Профиль'),
-    ]) {
-      final item = find.byKey(ValueKey('club-tab-$id'));
-      final bounds = tester.getRect(item);
-      expect(bounds.width, bounds.height);
-      expect(bounds.width, greaterThanOrEqualTo(48));
-      expect(bounds.height, lessThanOrEqualTo(50));
-      expect(bounds.left, greaterThanOrEqualTo(12));
-      expect(bounds.right, lessThanOrEqualTo(308));
+  testWidgets(
+    'нижнее меню и категории помещаются в одну строку на узком экране',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 680);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(MClubApp(catalog: TestCatalog()));
+      await tester.pumpAndSettle();
+      for (final (id, label) in [
+        ('home', 'Главная'),
+        ('map', 'Места'),
+        ('qr', 'Сканер'),
+        ('saved', 'Избранное'),
+        ('profile', 'Профиль'),
+      ]) {
+        final item = find.byKey(ValueKey('club-tab-$id'));
+        final bounds = tester.getRect(item);
+        expect(bounds.height, greaterThanOrEqualTo(48));
+        expect(bounds.width, greaterThanOrEqualTo(48));
+        expect(bounds.left, greaterThanOrEqualTo(12));
+        expect(bounds.right, lessThanOrEqualTo(308));
+        expect(
+          find.descendant(of: item, matching: find.text(label)),
+          findsOneWidget,
+        );
+      }
+      final chips = find.byType(ChoiceChip);
+      expect(chips, findsNWidgets(4));
       expect(
-        find.descendant(of: item, matching: find.text(label)),
-        findsOneWidget,
+        [
+          for (final chip in chips.evaluate())
+            tester.getTopLeft(find.byWidget(chip.widget)).dy,
+        ].toSet(),
+        hasLength(1),
       );
-    }
-    await tester.tap(find.byKey(const ValueKey('club-tab-profile')));
-    await tester.pumpAndSettle();
-    expect(find.text('Аккаунт и поддержка M Club.'), findsOneWidget);
-  });
+      await tester.tap(find.byKey(const ValueKey('club-tab-profile')));
+      await tester.pumpAndSettle();
+      expect(find.text('Аккаунт и поддержка M Club.'), findsOneWidget);
+    },
+  );
 }

@@ -133,6 +133,7 @@ class _StreetMapState extends State<StreetMap> {
                                 widget.partners.any((p) => p.latitude != null)
                             ? 13
                             : 5),
+                    backgroundColor: const Color(0xffe8eee5),
                     minZoom: 4,
                     maxZoom: 19,
                     onMapReady: () {
@@ -152,6 +153,8 @@ class _StreetMapState extends State<StreetMap> {
                   children: [
                     TileLayer(
                       urlTemplate:
+                          'https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
+                      fallbackUrl:
                           'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                       userAgentPackageName: 'kz.milanium.m_club',
                     ),
@@ -194,7 +197,9 @@ class _StreetMapState extends State<StreetMap> {
                       ],
                     ),
                     SimpleAttributionWidget(
-                      source: const Text('OpenStreetMap contributors'),
+                      source: const Text(
+                        '© OpenStreetMap contributors · © CARTO',
+                      ),
                       onTap: () => launchUrl(
                         Uri.https('www.openstreetmap.org', '/copyright'),
                       ),

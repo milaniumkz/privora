@@ -10,7 +10,7 @@ const defaults = Object.freeze({
   announcement:'',
   defaultCityId:null,
   featuredOfferId:null,
-  showMembershipCard:false,
+  showMembershipCard:true,
   checkoutEnabled:true,
 });
 

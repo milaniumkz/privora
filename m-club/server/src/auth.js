@@ -30,8 +30,9 @@ export function auth(...roles) {
     const { rows: [user] } = await db.query(
       `SELECT a.id,a.role FROM sessions s JOIN accounts a ON a.id=s.account_id
        WHERE s.token_hash=$1 AND s.expires_at>now() AND a.active
-         AND (NOT $2::boolean OR a.role='guest' OR ((a.email_verified_at IS NOT NULL OR a.phone IS NOT NULL) AND s.email_assured))`,
-       [tokenHash(token),process.env.NODE_ENV === 'production']);
+         AND (NOT $2::boolean OR a.role='guest' OR ((a.email_verified_at IS NOT NULL OR a.phone IS NOT NULL) AND s.email_assured))
+         AND (NOT $3::boolean OR a.role IN ('client','guest'))`,
+       [tokenHash(token),process.env.NODE_ENV === 'production',process.env.MCLUB_STAFF_LOGIN_DISABLED === '1']);
     if (!user) return res.status(401).json({error:'invalid_session'});
     if (roles.length && !roles.includes(user.role)) return res.status(403).json({error:'forbidden'});
     req.user = user;

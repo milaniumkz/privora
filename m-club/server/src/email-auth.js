@@ -20,8 +20,10 @@ const smtp = () => ({
 export function validateProductionConfig() {
   if (!production()) return;
   const config = smtp();
-  if (!config.host || !config.auth.user || !config.auth.pass || !process.env.MCLUB_EMAIL_FROM
-      || !Number.isInteger(config.port) || config.port < 1 || config.port > 65535
+  const noStaffLogin = process.env.MCLUB_STAFF_LOGIN_DISABLED === '1';
+  const smtpInvalid = !config.host || !config.auth.user || !config.auth.pass || !process.env.MCLUB_EMAIL_FROM
+    || !Number.isInteger(config.port) || config.port < 1 || config.port > 65535;
+  if ((!noStaffLogin && smtpInvalid)
       || (process.env.MCLUB_EMAIL_CODE_KEY?.length ?? 0) < 32
       || (process.env.MCLUB_QR_KEY?.length ?? 0) < 32
       || process.env.MCLUB_QR_KEY === process.env.MCLUB_EMAIL_CODE_KEY) {
@@ -34,6 +36,7 @@ const codeHash = (id, code) => createHmac('sha256',process.env.MCLUB_EMAIL_CODE_
   .update(id + ':' + code).digest('hex');
 
 export async function beginEmailChallenge(user) {
+  requireThat(process.env.MCLUB_STAFF_LOGIN_DISABLED !== '1',503,'email_delivery_unavailable');
   const id = identifier();
   const code = String(randomInt(0,100_000_000)).padStart(8,'0');
   await transaction(async c => {
@@ -54,6 +57,7 @@ export async function beginEmailChallenge(user) {
 }
 
 export async function finishEmailChallenge(id, code) {
+  requireThat(process.env.MCLUB_STAFF_LOGIN_DISABLED !== '1',503,'email_delivery_unavailable');
   requireThat(typeof id === 'string' && /^[0-9a-f-]{36}$/.test(id)
     && typeof code === 'string' && /^[0-9]{8}$/.test(code),400,'invalid_email_code');
   const result = await transaction(async c => {

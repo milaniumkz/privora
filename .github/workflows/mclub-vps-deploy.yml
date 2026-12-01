@@ -69,7 +69,7 @@ jobs:
           flutter build web --no-web-resources-cdn --dart-define=MCLUB_SAME_ORIGIN=true
           ../deploy/package.sh build/web "$RUNNER_TEMP/mclub-deploy/mclub.tar.gz"
 
-      - name: Stage the isolated M Club release
+      - name: Publish M Club and verify separate HTTPS hosts
         if: steps.credentials.outputs.ready == 'true'
         env:
           SSHPASS: ${{ secrets.MCLUB_VPS_SSH_PASSWORD }}
@@ -91,39 +91,15 @@ jobs:
           install -d -m 700 /opt/mclub /opt/mclub/releases
           mkdir -m 700 -- "$path"
           REMOTE
-          sshpass -e scp "${options[@]}" "$staging/mclub.tar.gz" "$remote:$release/"
+          sshpass -e scp "${options[@]}" "$staging/mclub.tar.gz" m-club/deploy/publish-vps.sh "$remote:$release/"
           if [[ -n "$PRODUCTION_ENV" ]]; then
             umask 077
             printf '%s\n' "$PRODUCTION_ENV" > "$staging/production.env"
             sshpass -e scp "${options[@]}" "$staging/production.env" "$remote:$release/"
           fi
-          sshpass -e ssh "${options[@]}" "$remote" bash -s -- "$release" <<'REMOTE'
-          set -euo pipefail
-          umask 077
-          path="$1"
-          tar -xzf "$path/mclub.tar.gz" -C "$path"
-          if [[ -f "$path/production.env" ]]; then
-            install -m 600 "$path/production.env" "$path/mclub/deploy/.env"
-            rm -- "$path/production.env"
-          elif [[ -f /opt/mclub/.env ]]; then
-            install -m 600 /opt/mclub/.env "$path/mclub/deploy/.env"
-          else
-            echo "::notice::Release uploaded; production configuration still required to start containers"
-            exit 0
-          fi
-          cd "$path/mclub/deploy"
-          docker compose -p mclub config --quiet
-          docker compose -p mclub build api
-          docker compose -p mclub up -d --no-build --wait --wait-timeout 180
-          docker compose -p mclub exec -T api node -e '
-            Promise.all(["/health", "/", "/console/"].map(async path => {
-              const response = await fetch("http://127.0.0.1:8180" + path);
-              if (!response.ok) throw Error(path + ": " + response.status);
-              if (path === "/health" && (await response.json()).status !== "ok") throw Error("Invalid health response");
-            })).catch(error => { console.error(error.message); process.exitCode = 1; });
-          '
-          docker compose -p mclub port api 8180
-          REMOTE
+          sshpass -e ssh "${options[@]}" "$remote" bash "$release/publish-vps.sh" "$release"
+          curl --fail --silent --show-error https://mclub.89.126.192.185.sslip.io/health | grep -Fx '{"status":"ok"}'
+          curl --fail --silent --show-error https://mclub-admin.89.126.192.185.sslip.io/console/ -o /dev/null
 
       - name: Remove temporary deployment credentials
         if: always()

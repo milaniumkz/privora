@@ -237,19 +237,20 @@ management.post('/partner/branches/:branch/campaigns', owner, async (req,res) =>
 
 management.get('/partner/branches/:branch/campaigns', owner, async (req,res) => {
   const branch = await branchAccess(db,req.user,req.params.branch);
-  res.json((await db.query('SELECT * FROM campaigns WHERE branch_id=$1 ORDER BY id DESC',[branch.id])).rows);
+  res.json((await db.query('SELECT id,branch_id,title,status,created_at,fee,offer_id,starts_at,ends_at,position,(banner IS NOT NULL) AS has_banner FROM campaigns WHERE branch_id=$1 ORDER BY id DESC',[branch.id])).rows);
 });
 
 management.get('/admin/campaigns', admin, async (_req,res) => {
-  res.json((await db.query('SELECT * FROM campaigns ORDER BY id DESC LIMIT 100')).rows);
+  res.json((await db.query('SELECT id,branch_id,title,status,created_at,fee,offer_id,starts_at,ends_at,position,(banner IS NOT NULL) AS has_banner FROM campaigns ORDER BY id DESC LIMIT 100')).rows);
 });
 
 management.patch('/admin/campaigns/:id', admin, async (req,res) => {
-  const previous = {approved:'requested',rejected:'requested',active:'approved',closed:'active'};
+  const previous = {approved:['requested'],rejected:['requested'],active:['approved','paused'],paused:['active'],closed:['active','paused']};
   const status = req.body?.status;
   requireThat(Object.hasOwn(previous,status),400,'invalid_status');
   await transaction(async c => {
-    const row = await one(c,'UPDATE campaigns SET status=$2 WHERE id::text=$1 AND status=$3 RETURNING id',
+    const row = await one(c,`UPDATE campaigns SET status=$2 WHERE id::text=$1 AND status=ANY($3::text[]) AND ($2<>'active' OR fee=0 OR (banner IS NOT NULL
+      AND EXISTS (SELECT 1 FROM subscription_payments p WHERE p.campaign_id=campaigns.id AND p.state='paid'))) RETURNING id`,
       [req.params.id,status,previous[status]]);
     requireThat(row,409,'invalid_transition');
     await audit(c,req.user,'campaign.' + status,row.id,text(req.body.reason));

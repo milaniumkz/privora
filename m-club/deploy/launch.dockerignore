@@ -1,0 +1,14 @@
+**
+!server/
+!server/package.json
+!server/package-lock.json
+!server/src/
+!server/src/**
+!server/sql/
+!server/sql/**
+!server/console/
+!server/console/**
+!web/
+!web/**
+!deploy/
+!deploy/Dockerfile

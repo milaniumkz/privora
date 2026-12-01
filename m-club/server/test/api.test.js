@@ -287,6 +287,20 @@ test('WhatsApp Business sends a code and verifies one client session without exp
     const client = await verify(sentCode,200);
     assert.equal((await api('/me',{token:client.token})).role,'client');
     await verify(sentCode,401);
+    const before = await api('/me',{token:client.token});
+    await api('/me/favorites/forma',{method:'PUT',token:client.token,status:204});
+    await db.query("UPDATE phone_challenges SET sent_at=now()-interval '65 seconds' WHERE phone=$1",[phone]);
+    const retry = await api('/auth/whatsapp/start',{method:'POST',body:{phone},status:202});
+    const resumed = await api('/auth/whatsapp/verify',{method:'POST',body:{challengeId:retry.challengeId,code:sentCode}});
+    assert.deepEqual(await api('/me',{token:resumed.token}),before);
+    assert.equal((await api('/me/favorites',{token:resumed.token})).length,1);
+    await api('/me',{method:'DELETE',token:resumed.token,status:204});
+    await api('/me',{token:client.token,status:401});
+    await api('/me',{token:resumed.token,status:401});
+    const created = await api('/auth/whatsapp/start',{method:'POST',body:{phone},status:202});
+    const fresh = await api('/auth/whatsapp/verify',{method:'POST',body:{challengeId:created.challengeId,code:sentCode}});
+    assert.notEqual((await api('/me',{token:fresh.token})).id,before.id);
+    assert.deepEqual(await api('/me/favorites',{token:fresh.token}),[]);
     await api('/auth/register',{method:'POST',body:{email:email('blocked'),password},status:403});
     if (previousMode === undefined) delete process.env.NODE_ENV;
     else process.env.NODE_ENV = previousMode;
@@ -309,6 +323,7 @@ test('Kaspi cashier joins, a single link opens, and only a bound bank operation 
     organizations:[{id:'9981',name:'Fixture organization'}]};
   const bankId = String(BigInt('0x' + unique.replaceAll('-','').slice(0,12)) + 100000n);
   let calls = 0;
+  let operationId = bankId;
   let ambiguous = false;
   let amount = 0;
   let detailsAmount = 2;
@@ -323,10 +338,10 @@ test('Kaspi cashier joins, a single link opens, and only a bound bank operation 
       amount = order.amount;
       if (ambiguous) throw new Error('fixture timeout');
       await new Promise(resolve=>setTimeout(resolve,20));
-      return {operationId:bankId,paymentUrl:'https://pay.kaspi.kz/pay/fixture-test'};
+      return {operationId,paymentUrl:'https://pay.kaspi.kz/pay/fixture-test'};
     },
-    testLinkStatus:async () => ({Status:providerStatus,QrOperationId:bankId,Amount:2}),
-    qrOperationDetails:async () => ({QrOperationId:bankId,OrganizationIdn:cashier.organizationIin,Amount:detailsAmount}),
+    testLinkStatus:async () => ({Status:providerStatus,QrOperationId:operationId,Amount:amount}),
+    qrOperationDetails:async () => ({QrOperationId:operationId,OrganizationIdn:cashier.organizationIin,Amount:detailsAmount}),
   });
   const previousBase = base;
   const fixture = express();
@@ -397,6 +412,56 @@ test('Kaspi cashier joins, a single link opens, and only a bound bank operation 
     } finally {
       delete process.env.MCLUB_REAL_REDEMPTIONS;
     }
+    const campaign = await api('/admin/ad-campaigns',{method:'POST',token:admin,status:201,
+      body:{branchId:'forma-center',title:'Pilot banner'}});
+    const route = '/admin/ad-campaigns/' + campaign.id;
+    await api(route+'/placement',{method:'PATCH',token:admin,body:{offerId:'forma',fee:9,position:1,reason:'Pilot'}});
+    const png = PNG.sync.write(new PNG({width:3,height:1}));
+    const upload = await fetch(base+'/v1'+route+'/banner',{
+      method:'PUT',headers:{Authorization:'Bearer '+admin,'Content-Type':'image/png'},body:png,
+    });
+    assert.equal(upload.status,204);
+    const status = (value,expected) => api('/admin/campaigns/'+campaign.id,{method:'PATCH',token:admin,
+      body:{status:value,reason:'Pilot'},status:expected});
+    await status('approved',204);
+    await status('active',409);
+    assert(!(await api('/ads?city=almaty')).some(ad=>ad.id===campaign.id));
+    operationId = String(BigInt(bankId)+1n);
+    detailsAmount = 9;
+    base = 'http://127.0.0.1:' + service.address().port;
+    const adOrder = await api('/partner/campaigns/'+campaign.id+'/payment',{method:'POST',token:admin});
+    assert.equal(adOrder.amount,9);
+    await pollKaspi(bank);
+    base = previousBase;
+    await status('active',204);
+    assert((await api('/ads?city=almaty')).some(ad=>ad.id===campaign.id));
+    for (const kind of ['view','view','click','click']) {
+      await api('/ads/'+campaign.id+'/events',{method:'POST',token:member,body:{city:'almaty',kind},status:204});
+    }
+    const operator = await login('kaspi-pilot-cashier');
+    process.env.MCLUB_REAL_REDEMPTIONS = '1';
+    try {
+      const attributed = await api('/partner/branches/forma-center/qr-challenges',{method:'POST',token:operator,status:201,
+        body:{offerId:'forma',receipt:'ad-' + unique,amount:1000}});
+      await api('/redemptions/reserve',{method:'POST',token:member,body:{code:attributed.code}});
+      await api('/partner/qr-challenges/' + attributed.id + '/confirm',{method:'POST',token:operator});
+    } finally {
+      delete process.env.MCLUB_REAL_REDEMPTIONS;
+    }
+    const report = await api('/ad-campaigns/'+campaign.id+'/report',{token:admin});
+    assert.equal(report.redemptions,1);
+    assert.equal(report.savings,'150');
+    assert.equal(report.views,1);
+    assert.equal(report.clicks,1);
+    assert.equal(report.ctr,100);
+    assert.equal(report.payment.state,'paid');
+    await status('paused',204);
+    assert(!(await api('/ads?city=almaty')).some(ad=>ad.id===campaign.id));
+    await status('active',204);
+    assert((await api('/ads?city=almaty')).some(ad=>ad.id===campaign.id));
+    const csv = await fetch(base+'/v1/ad-campaigns/'+campaign.id+'/report?format=csv',{headers:{Authorization:'Bearer '+admin}});
+    assert.match(await csv.text(),/date,views,clicks,redemptions,savings\n\d{4}-\d{2}-\d{2},1,1,1,150/);
+    assert.equal((await api('/me/entitlement',{token:admin})).active,false);
     const another = (await api('/auth/register',{method:'POST',body:{email:email('kaspi-unknown'),password},status:201})).token;
     base = 'http://127.0.0.1:' + service.address().port;
     ambiguous = true;
@@ -404,7 +469,7 @@ test('Kaspi cashier joins, a single link opens, and only a bound bank operation 
     const first = await uncertain();
     assert.equal(first.status,'unknown');
     assert.deepEqual(await uncertain(),first);
-    assert.equal(calls,2);
+    assert.equal(calls,3);
   } finally {
     base = previousBase;
     delete process.env.MCLUB_KASPI_POS_ENABLED;

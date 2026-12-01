@@ -136,6 +136,9 @@ whatsapp.post('/auth/whatsapp/verify',limit,async (req,res) => {
   requireThat(typeof challengeId === 'string' && /^[0-9a-f-]{36}$/.test(challengeId)
     && typeof code === 'string' && /^[0-9]{8}$/.test(code),400,'invalid_whatsapp_code');
   const result = await transaction(async c => {
+    const identity = await one(c,'SELECT phone FROM phone_challenges WHERE id::text=$1',[challengeId]);
+    if (!identity) return null;
+    await c.query('SELECT pg_advisory_xact_lock(8,hashtext($1))',[identity.phone]);
     const row = await one(c,`SELECT phone,code_hash FROM phone_challenges WHERE id::text=$1
       AND NOT consumed AND expires_at>clock_timestamp() AND attempts<5 FOR UPDATE`,[challengeId]);
     if (!row) return null;

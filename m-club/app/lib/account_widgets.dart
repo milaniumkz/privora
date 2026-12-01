@@ -44,6 +44,49 @@ class _AccountActionsState extends State<AccountActions> {
   ApiCatalog get api => widget.api;
   VoidCallback get onSessionChanged => widget.onSessionChanged;
 
+  bool _deleting = false;
+
+  Future<void> _deleteAccount() async {
+    setState(() => _deleting = true);
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Удалить аккаунт M Club?'),
+          content: const Text(
+            'Избранное и доступ по подписке будут удалены. При повторном входе по этому номеру создастся новый профиль.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Отмена'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Удалить аккаунт'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+      await api.deleteAccount();
+      if (!mounted) return;
+      _entitlement = null;
+      onSessionChanged();
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Аккаунт удалён')));
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(actionError(error))));
+      }
+    } finally {
+      if (mounted) setState(() => _deleting = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -99,6 +142,10 @@ class _AccountActionsState extends State<AccountActions> {
           },
           child: const Text('Выйти'),
         ),
+        TextButton(
+          onPressed: _deleting ? null : _deleteAccount,
+          child: const Text('Удалить аккаунт'),
+        ),
       ] else
         FilledButton(
           onPressed: () async {
@@ -111,6 +158,8 @@ class _AccountActionsState extends State<AccountActions> {
           },
           child: const Text('Войти через WhatsApp'),
         ),
+      if (!api.signedIn)
+        const Text('Для доступа к прежнему аккаунту введите тот же номер.'),
       TextButton(
         onPressed: () => showDialog<void>(
           context: context,

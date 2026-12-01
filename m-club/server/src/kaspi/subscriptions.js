@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { auth, identifier } from '../auth.js';
 import { db, transaction } from '../db.js';
 import { integer, one, requireThat, text } from '../http.js';
-import { audit } from '../management.js';
+import { audit, branchAccess } from '../management.js';
 import { bankAmount, enabled, loadKaspi, makeBank } from './connect.js';
 
 const client = auth('client');
@@ -12,16 +12,17 @@ const validMonths = value => {
   requireThat([1,6,12].includes(months),400,'invalid_subscription_plan');
   return months;
 };
-const paymentView = row => ({id:row.id,months:row.months,amount:row.amount,status:row.state,
+const paymentView = row => ({id:row.id,months:row.months,campaignId:row.campaign_id,amount:row.amount,status:row.state,
   paymentUrl:row.state === 'pending' ? row.payment_url : null});
 const terminal = new Set(['QrTokenDiscarded','Expired','Cancelled','CancelledByUser','NotConfirmedByUser',
   'CancelledByExternalSource','ProcessingFailed','Rejected','InsufficientFunds','InsufficientFundsError','Error']);
 
 async function settle(row) {
   await transaction(async c => {
+    const account = await one(c,'SELECT active FROM accounts WHERE id=$1 FOR UPDATE',[row.account_id]);
     const paid = await one(c,`UPDATE subscription_payments SET state='paid',paid_at=clock_timestamp()
-      WHERE id=$1 AND state='pending' RETURNING account_id,months`,[row.id]);
-    if (!paid) return;
+      WHERE id=$1 AND state='pending' RETURNING account_id,months,campaign_id`,[row.id]);
+    if (!paid || paid.campaign_id || !account?.active) return;
     await c.query(`INSERT INTO entitlements (account_id,expires_at,commercial)
       VALUES ($1,now()+make_interval(months=>$2),true)
       ON CONFLICT (account_id) DO UPDATE SET expires_at=
@@ -92,29 +93,44 @@ export function subscriptionRoutes(bank = makeBank) {
     res.json(saved);
   });
   router.get('/admin/subscription/payments',admin,async (_req,res) => {
-    res.json((await db.query(`SELECT id,months,amount,state,bank_id,organization_id,created_at,paid_at
+    res.json((await db.query(`SELECT id,months,campaign_id,amount,state,bank_id,organization_id,created_at,paid_at
       FROM subscription_payments ORDER BY created_at DESC LIMIT 100`)).rows);
   });
   router.get('/me/subscription/payment',client,async (req,res) => {
-    const row = await one(db,`SELECT * FROM subscription_payments WHERE account_id=$1
+    const row = await one(db,`SELECT * FROM subscription_payments WHERE account_id=$1 AND campaign_id IS NULL
       ORDER BY created_at DESC LIMIT 1`,[req.user.id]);
     res.json(row ? paymentView(row) : null);
   });
-  router.post('/me/subscription/payment',client,async (req,res) => {
-    const months = validMonths(req.body?.months);
+  async function createOrder(req,res,months,campaignId) {
     const reserved = await transaction(async c => {
       await c.query('SELECT pg_advisory_xact_lock_shared(7,1)');
-      await c.query('SELECT id FROM accounts WHERE id=$1 FOR UPDATE',[req.user.id]);
-      const existing = await one(c,`SELECT * FROM subscription_payments WHERE account_id=$1
-        AND state IN ('creating','unknown','pending')`,[req.user.id]);
-      if (existing) return {row:existing};
+      requireThat(await one(c,'SELECT id FROM accounts WHERE id=$1 AND active FOR UPDATE',[req.user.id]),
+        401,'invalid_session');
+      let amount;
+      let existing;
+      if (campaignId) {
+        const campaign = await one(c,'SELECT * FROM campaigns WHERE id::text=$1 FOR UPDATE',[campaignId]);
+        requireThat(campaign,404,'campaign_not_found');
+        await branchAccess(c,req.user,campaign.branch_id);
+        existing = await one(c,`SELECT * FROM subscription_payments WHERE campaign_id=$1
+          AND state IN ('creating','unknown','pending','paid')`,[campaign.id]);
+        if (existing) return {row:existing};
+        requireThat(campaign.status === 'approved' && campaign.fee > 0,409,'campaign_not_payable');
+        amount = campaign.fee;
+        campaignId = campaign.id;
+      } else {
+        existing = await one(c,`SELECT * FROM subscription_payments WHERE account_id=$1 AND campaign_id IS NULL
+          AND state IN ('creating','unknown','pending')`,[req.user.id]);
+        if (existing) return {row:existing};
+        const plan = await one(c,'SELECT amount FROM subscription_plans WHERE months=$1 AND active',[months]);
+        requireThat(plan,404,'subscription_plan_unavailable');
+        amount = plan.amount;
+      }
       requireThat(enabled(),503,'kaspi_not_connected');
       const state = await loadKaspi(c);
       requireThat(state.session?.tokenSN,503,'kaspi_not_connected');
-      const plan = await one(c,'SELECT amount FROM subscription_plans WHERE months=$1 AND active',[months]);
-      requireThat(plan,404,'subscription_plan_unavailable');
-      const row = await one(c,`INSERT INTO subscription_payments (id,account_id,months,amount,organization_id,state)
-        VALUES ($1,$2,$3,$4,$5,'creating') RETURNING *`,[identifier(),req.user.id,months,plan.amount,state.session.organizationId]);
+      const row = await one(c,`INSERT INTO subscription_payments (id,account_id,months,campaign_id,amount,organization_id,state)
+        VALUES ($1,$2,$3,$4,$5,$6,'creating') RETURNING *`,[identifier(),req.user.id,months,campaignId,amount,state.session.organizationId]);
       return {row,state};
     });
     if (!reserved.state) return res.json(paymentView(reserved.row));
@@ -131,6 +147,8 @@ export function subscriptionRoutes(bank = makeBank) {
       WHERE id=$1 AND state IN ('creating','unknown') RETURNING *`,[row.id]);
     const current = unknown ?? await one(db,'SELECT * FROM subscription_payments WHERE id=$1',[row.id]);
     res.json(paymentView(current));
-  });
+  }
+  router.post('/me/subscription/payment',client,(req,res) => createOrder(req,res,validMonths(req.body?.months),null));
+  router.post('/partner/campaigns/:id/payment',auth('owner','admin'),(req,res) => createOrder(req,res,null,req.params.id));
   return router;
 }

@@ -163,3 +163,35 @@ CREATE UNIQUE INDEX IF NOT EXISTS subscription_one_open ON subscription_payments
 CREATE INDEX IF NOT EXISTS subscription_reconcile ON subscription_payments (next_check_at) WHERE state='pending';
 INSERT INTO subscription_plans (months,amount,active) VALUES (1,1,true),(6,2,true),(12,3,true)
 ON CONFLICT (months) DO NOTHING;
+
+ALTER TABLE campaigns
+  ADD COLUMN IF NOT EXISTS fee integer NOT NULL DEFAULT 0 CHECK (fee BETWEEN 0 AND 1000000),
+  ADD COLUMN IF NOT EXISTS banner bytea,
+  ADD COLUMN IF NOT EXISTS banner_type text,
+  ADD COLUMN IF NOT EXISTS offer_id text REFERENCES offers,
+  ADD COLUMN IF NOT EXISTS starts_at timestamptz,
+  ADD COLUMN IF NOT EXISTS ends_at timestamptz,
+  ADD COLUMN IF NOT EXISTS position integer NOT NULL DEFAULT 0;
+ALTER TABLE subscription_payments
+  ADD COLUMN IF NOT EXISTS campaign_id bigint REFERENCES campaigns,
+  ALTER COLUMN months DROP NOT NULL;
+ALTER TABLE subscription_payments DROP CONSTRAINT IF EXISTS payment_purpose;
+ALTER TABLE subscription_payments ADD CONSTRAINT payment_purpose CHECK ((months IS NULL) <> (campaign_id IS NULL));
+DROP INDEX IF EXISTS subscription_one_open;
+CREATE UNIQUE INDEX subscription_one_open ON subscription_payments (account_id)
+  WHERE campaign_id IS NULL AND state IN ('creating','unknown','pending');
+CREATE UNIQUE INDEX IF NOT EXISTS campaign_one_payment ON subscription_payments (campaign_id)
+  WHERE campaign_id IS NOT NULL AND state IN ('creating','unknown','pending','paid');
+
+CREATE TABLE IF NOT EXISTS campaign_events (
+  campaign_id bigint REFERENCES campaigns,
+  account_id uuid REFERENCES accounts ON DELETE CASCADE,
+  day date NOT NULL,
+  kind text CHECK (kind IN ('view','click')),
+  PRIMARY KEY (campaign_id,account_id,day,kind)
+);
+ALTER TABLE campaign_events ADD COLUMN IF NOT EXISTS created_at timestamptz NOT NULL DEFAULT now();
+CREATE INDEX IF NOT EXISTS campaign_click_attribution ON campaign_events (account_id,created_at DESC) WHERE kind='click';
+ALTER TABLE campaigns DROP CONSTRAINT IF EXISTS campaigns_status_check;
+ALTER TABLE campaigns ADD CONSTRAINT campaigns_status_check
+  CHECK (status IN ('requested','approved','active','paused','closed','rejected'));

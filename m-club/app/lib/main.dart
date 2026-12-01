@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import 'account_widgets.dart';
+import 'home_banners.dart';
 import 'catalog.dart';
 import 'partner_map.dart';
 
@@ -95,10 +96,13 @@ class _ClubShellState extends State<ClubShell> {
     super.dispose();
   }
 
+  int _bannerRefresh = 0;
+
   void _refresh() {
     final next = widget.catalog.load();
     setState(() {
       _load = next;
+      _bannerRefresh++;
     });
   }
 
@@ -248,6 +252,18 @@ class _ClubShellState extends State<ClubShell> {
                 padding: const EdgeInsets.all(16),
                 child: Text(announcement),
               ),
+            ),
+          if (widget.catalog case final ApiCatalog api)
+            HomeBanners(
+              key: ValueKey((_cityId(data), _bannerRefresh)),
+              api: api,
+              city: _cityId(data),
+              onOpen: (offerId) {
+                final partner = cityPartners
+                    .where((p) => p.id == offerId)
+                    .firstOrNull;
+                if (partner != null) _openPartner(partner, data);
+              },
             ),
           if (data.config['showMembershipCard'] == true) const MembershipCard(),
           TextButton(onPressed: _refresh, child: const Text('Обновить')),

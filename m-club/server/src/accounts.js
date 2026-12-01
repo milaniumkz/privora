@@ -61,6 +61,26 @@ accounts.post('/auth/logout', auth(), async (req,res) => {
   res.sendStatus(204);
 });
 
+accounts.delete('/me', auth('client'), async (req,res) => {
+  await transaction(async c => {
+    const identity = await one(c,'SELECT phone FROM accounts WHERE id=$1 AND active',[req.user.id]);
+    if (identity?.phone) await c.query('SELECT pg_advisory_xact_lock(8,hashtext($1))',[identity.phone]);
+    const user = await one(c,'SELECT phone FROM accounts WHERE id=$1 AND active FOR UPDATE',[req.user.id]);
+    if (!user) return;
+    await c.query('DELETE FROM sessions WHERE account_id=$1',[req.user.id]);
+    await c.query('DELETE FROM favorites WHERE account_id=$1',[req.user.id]);
+    await c.query('DELETE FROM entitlements WHERE account_id=$1',[req.user.id]);
+    await c.query('DELETE FROM email_challenges WHERE account_id=$1',[req.user.id]);
+    if (user.phone) await c.query('DELETE FROM phone_challenges WHERE phone=$1',[user.phone]);
+    await c.query("UPDATE support_cases SET message='[deleted]',closed=true WHERE account_id=$1",[req.user.id]);
+    await c.query("UPDATE challenges SET status='cancelled',client_id=NULL WHERE client_id=$1 AND status='reserved'",[req.user.id]);
+    await c.query('UPDATE challenges SET client_id=NULL WHERE client_id=$1',[req.user.id]);
+    await c.query(`UPDATE accounts SET active=false,role='guest',phone=NULL,email=NULL,password_hash=NULL,
+      email_verified_at=NULL WHERE id=$1`,[req.user.id]);
+  });
+  res.sendStatus(204);
+});
+
 accounts.get('/me/entitlement', auth(), async (req,res) => {
   const row = await one(db,'SELECT expires_at AS "expiresAt", expires_at>now() AS active FROM entitlements WHERE account_id=$1 AND (NOT $2::boolean OR commercial)',[req.user.id,production()]);
   res.json(row ?? {active:false,expiresAt:null});

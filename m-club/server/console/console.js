@@ -31,6 +31,10 @@ const scoped = (title, method, path = '', fields = []) => ({ title, method, path
 const action = (title, method, path, ...fields) => ({ title, method, path: typeof path === 'function' ? path : () => path, fields });
 
 const adminActions = [
+  action('Реклама · новая кампания','POST','/admin/ad-campaigns',field('branchId','Филиал'),field('title','Название')),
+  action('Реклама · условия размещения','PATCH',d => '/admin/ad-campaigns/' + url(d.id) + '/placement',id,
+    field('offerId','Оффер'),field('title','Новое название','text',undefined,true),field('fee','Цена размещения, ₸','number'),field('position','Порядок (0–100)','number'),
+    field('start','Начало','date',undefined,true),field('end','Окончание (исключая дату)','date',undefined,true),reason),
   action('Kaspi · статус подключения','GET','/admin/kaspi'),
   action('Kaspi · получить SMS','POST','/admin/kaspi/start',field('phone','Номер кассира','tel')),
   action('Kaspi · подтвердить SMS','POST','/admin/kaspi/verify',field('code','Код из SMS','password')),
@@ -67,7 +71,7 @@ const adminActions = [
     field('status','Решение','text',['published','draft','paused']),reason),
   action('Заявки на продвижение','GET','/admin/campaigns'),
   action('Решение по заявке','PATCH',d => '/admin/campaigns/' + url(d.id),id,
-    field('status','Статус','text',['approved','rejected','active','closed']),reason),
+    field('status','Статус','text',['approved','rejected','active','paused','closed']),reason),
   action('Обращения','GET','/admin/support'),
   action('Закрыть обращение','PATCH',d => '/admin/support/' + url(d.id) + '/close',id),
   action('Аудит','GET','/admin/audit'),
@@ -95,6 +99,10 @@ function managementActions(role, commercial) {
     ]),
     {...action('Отозвать доступ','DELETE',d => current() + '/staff/' + url(d.id),id,reason),scoped:true},
     scoped('Отчёт','GET','/reports'),
+    action('Реклама · оплатить размещение','POST',d => '/partner/campaigns/' + url(d.id) + '/payment',id),
+    action('Реклама · отчёт','GET',d => '/ad-campaigns/' + url(d.id) + '/report?' + new URLSearchParams(
+      Object.fromEntries(Object.entries({start:d.start,end:d.end}).filter(([,value]) => value))),id,
+      field('start','Начало','date',undefined,true),field('end','Окончание (исключая дату)','date',undefined,true)),
     scoped('Заявки филиала','GET','/campaigns'),
     scoped('Подать заявку','POST','/campaigns',[field('title','Название')]),
     action('Сторно чека','POST',d => '/partner/' + (commercial ? 'qr-challenges' : 'demo-challenges') + '/' + url(d.id) + '/reverse',id,reason),
@@ -148,8 +156,16 @@ function showResult(title, data) {
         image.width = image.height = 240;
         image.src = row[column];
         cell.append(image);
+      } else if (column === 'paymentUrl' && /^https:\/\/pay\.kaspi\.kz\//.test(row[column])) {
+        const link = document.createElement('a');
+        link.href = row[column];
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = 'Открыть Kaspi';
+        cell.append(link);
       } else {
-        cell.textContent = row[column] ?? '—';
+        cell.textContent = row[column] == null ? '—'
+          : typeof row[column] === 'object' ? JSON.stringify(row[column]) : row[column];
       }
     }
   }
@@ -218,6 +234,48 @@ function createForm(definition) {
   return form;
 }
 
+function adFileForm(report = false) {
+  const form = createForm(action(report ? 'Реклама · выгрузить CSV' : 'Реклама · загрузить баннер',
+    'PUT','',id,...(report ? [field('start','Начало','date',undefined,true),
+      field('end','Окончание (исключая дату)','date',undefined,true)] : [field('image','Изображение до 2 МБ','file')])));
+  if (!report) form.elements.image.accept = 'image/png,image/jpeg,image/webp';
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const button = form.querySelector('button');
+    const values = new FormData(form);
+    button.disabled = true;
+    try {
+      if (report) {
+        const params = new URLSearchParams({format:'csv'});
+        for (const key of ['start','end']) if (values.get(key)) params.set(key,values.get(key));
+        const response = await fetch('/v1/ad-campaigns/' + url(values.get('id')) + '/report?' + params,
+          {headers:{Authorization:'Bearer ' + token}});
+        if (!response.ok) throw new Error((await response.json()).error);
+        const location = URL.createObjectURL(await response.blob());
+        const link = document.createElement('a');
+        link.href = location;
+        link.download = 'campaign-report.csv';
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(location),1000);
+      } else {
+        const image = values.get('image');
+        if (image.size > 2*1024*1024) throw new Error('Изображение превышает 2 МБ');
+        const response = await fetch('/v1/admin/ad-campaigns/' + url(values.get('id')) + '/banner',{
+          method:'PUT',headers:{Authorization:'Bearer ' + token,'Content-Type':image.type},body:image,
+        });
+        if (!response.ok) throw new Error((await response.json()).error);
+        form.elements.image.value = '';
+      }
+      showStatus('Готово.');
+    } catch (error) {
+      showStatus('Операция не выполнена. ' + error.message,true);
+    } finally {
+      button.disabled = false;
+    }
+  };
+  return form;
+}
+
 async function settingsForm() {
   const config = await api('/app-config');
   const fields = [
@@ -262,7 +320,8 @@ async function openOffice(role) {
   const definitions = role === 'cashier' ? cashierActions(commercialQr)
     : [...(role === 'admin' ? adminActions.filter(action => demoRedemptions || action.title !== 'Выдать тестовое право') : []), ...managementActions(role, commercialQr)];
   const forms = definitions.map(createForm);
-  if (role === 'admin') forms.unshift(await settingsForm());
+  if (role !== 'cashier') forms.push(adFileForm(true));
+  if (role === 'admin') forms.unshift(await settingsForm(),adFileForm());
   actions.replaceChildren(...forms);
   document.querySelector('#role').textContent = roleNames[role];
   login.reset();

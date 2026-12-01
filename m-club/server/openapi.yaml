@@ -225,6 +225,14 @@ paths:
       security:
       - bearer: []
       description: 'Роли: guest, client, owner, cashier, admin.'
+    delete:
+      summary: Удалить и обезличить аккаунт клиента
+      responses:
+        '204':
+          description: Успешно
+      security:
+      - bearer: []
+      description: 'Роли: client'
   /v1/me/favorites:
     get:
       summary: Избранное
@@ -1075,6 +1083,7 @@ paths:
                   - rejected
                   - active
                   - closed
+                  - paused
                 reason:
                   type: string
               required:
@@ -2245,6 +2254,149 @@ paths:
                   type: integer
               required:
               - months
+  /v1/admin/ad-campaigns:
+    post:
+      summary: Создать рекламную кампанию
+      responses:
+        '201':
+          description: Успешно
+      security:
+      - bearer: []
+      description: 'Роли: admin'
+  /v1/admin/ad-campaigns/{id}/placement:
+    patch:
+      summary: Настроить коммерческое размещение
+      responses:
+        '200':
+          description: Успешно
+      security:
+      - bearer: []
+      description: 'Роли: admin'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  /v1/admin/ad-campaigns/{id}/banner:
+    put:
+      summary: Загрузить изображение баннера
+      responses:
+        '204':
+          description: Успешно
+      security:
+      - bearer: []
+      description: 'Роли: admin'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          image/png:
+            schema:
+              type: string
+              format: binary
+          image/jpeg:
+            schema:
+              type: string
+              format: binary
+          image/webp:
+            schema:
+              type: string
+              format: binary
+  /v1/ads:
+    get:
+      summary: Баннеры города
+      responses:
+        '200':
+          description: Успешно
+      parameters:
+      - name: city
+        in: query
+        required: true
+        schema:
+          type: string
+  /v1/ads/{id}/image:
+    get:
+      summary: Изображение активного баннера
+      responses:
+        '200':
+          description: Успешно
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: city
+        in: query
+        required: true
+        schema:
+          type: string
+  /v1/ads/{id}/events:
+    post:
+      summary: Зафиксировать показ или клик
+      responses:
+        '204':
+          description: Успешно
+      security:
+      - bearer: []
+      description: 'Роли: client, guest'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  /v1/ad-campaigns/{id}/report:
+    get:
+      summary: Рекламный отчёт JSON или CSV
+      responses:
+        '200':
+          description: Успешно
+      security:
+      - bearer: []
+      description: 'Роли: owner, admin'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: start
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: end
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: format
+        in: query
+        required: false
+        schema:
+          type: string
+  /v1/partner/campaigns/{id}/payment:
+    post:
+      summary: Создать или вернуть оплату размещения
+      responses:
+        '200':
+          description: Успешно
+      security:
+      - bearer: []
+      description: 'Роли: owner, admin'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
 components:
   securitySchemes:
     bearer:

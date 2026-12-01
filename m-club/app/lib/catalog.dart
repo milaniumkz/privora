@@ -208,6 +208,29 @@ class ApiCatalog implements Catalog {
     phone = null;
   }
 
+  Future<void> deleteAccount() async {
+    await _asViewer((token) => _request('DELETE', '/me', token: token));
+    _clientToken = null;
+    phone = null;
+  }
+
+  Future<List<Json>> ads(String city) =>
+      _list('/ads?city=${Uri.encodeQueryComponent(city)}');
+
+  String bannerUrl(String id, String city) =>
+      '$baseUrl/v1/ads/${Uri.encodeComponent(id)}/image?city=${Uri.encodeQueryComponent(city)}';
+
+  Future<void> adEvent(String id, String city, String kind) async {
+    await _asViewer(
+      (token) => _request(
+        'POST',
+        '/ads/${Uri.encodeComponent(id)}/events',
+        token: token,
+        body: {'city': city, 'kind': kind},
+      ),
+    );
+  }
+
   Future<Json> subscriptionPlans() async {
     final response = await _request('GET', '/subscription/plans');
     return jsonDecode(response.body) as Json;

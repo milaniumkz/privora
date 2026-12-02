@@ -43,7 +43,7 @@ class MClubApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'Privora',
+    title: 'M Club',
     debugShowCheckedModeBanner: false,
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
     supportedLocales: const [Locale('ru'), Locale('kk')],
@@ -277,7 +277,7 @@ class _ClubShellState extends State<ClubShell> {
                         alignment: Alignment.centerLeft,
                         child: FittedBox(
                           fit: BoxFit.scaleDown,
-                          child: PrivoraBrand(),
+                          child: ClubBrand(),
                         ),
                       ),
                     ),
@@ -402,6 +402,28 @@ class _ClubShellState extends State<ClubShell> {
           (p) => _category == PartnerCategory.all || p.category == _category,
         )
         .toList();
+    final mapControls = <Widget>[
+      Align(
+        alignment: Alignment.centerLeft,
+        child: SegmentedButton<bool>(
+          segments: const [
+            ButtonSegment(value: true, label: Text('Список')),
+            ButtonSegment(
+              value: false,
+              label: Text('Карта'),
+              tooltip: 'Показать карту',
+            ),
+          ],
+          selected: {_showList},
+          onSelectionChanged: (selected) =>
+              setState(() => _showList = selected.single),
+        ),
+      ),
+      CategoryPicker(
+        selected: _category,
+        onSelect: (category) => setState(() => _category = category),
+      ),
+    ];
     return switch (_tab) {
       ClubTab.home => PageContent(
         onRefresh: _refresh,
@@ -498,71 +520,82 @@ class _ClubShellState extends State<ClubShell> {
             ),
         ],
       ),
-      ClubTab.map => PageContent(
-        key: const PageStorageKey('catalog-scroll'),
-        children: [
-          SectionHeading(
-            _showList ? 'Все места' : 'Карта партнёров',
-            _showList
-                ? 'Предложения партнёров клуба.'
-                : 'Выберите метку, чтобы открыть карточку.',
-          ),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: SegmentedButton<bool>(
-              segments: const [
-                ButtonSegment(value: true, label: Text('Список')),
-                ButtonSegment(
-                  value: false,
-                  label: Text('Карта'),
-                  tooltip: 'Показать карту',
-                ),
-              ],
-              selected: {_showList},
-              onSelectionChanged: (selected) =>
-                  setState(() => _showList = selected.single),
-            ),
-          ),
-          CategoryPicker(
-            selected: _category,
-            onSelect: (category) => setState(() => _category = category),
-          ),
-          if (!_showList && widget.catalog is ApiCatalog)
-            StreetMap(
-              key: ValueKey('street-map-$cityId'),
-              city: cityId,
-              partners: filtered,
-              initialViewport: _streetViewports[cityId],
-              locateAutomatically:
-                  _allowAutomaticLocation &&
-                  !_streetViewports.containsKey(cityId),
-              onAutomaticLocation: () => _allowAutomaticLocation = false,
-              onViewport: (viewport) {
-                _streetViewports[cityId] = viewport;
-              },
-              onPartner: (partner) => _openPartner(partner, data),
-            ),
-          if (filtered.isEmpty) ...[
-            const Text('Здесь пока нет мест по выбранным фильтрам.'),
-            if (!_showList)
-              OutlinedButton(
-                onPressed: () => setState(() => _showList = true),
-                child: const Text('Перейти к списку'),
-              ),
-          ] else if (_showList)
-            for (final partner in filtered)
-              PartnerTile(
-                partner: partner,
-                onTap: () => _openPartner(partner, data),
+      ClubTab.map =>
+        _showList
+            ? PageContent(
+                key: const PageStorageKey('catalog-scroll'),
+                children: [
+                  const SectionHeading(
+                    'Все места',
+                    'Предложения партнёров клуба.',
+                  ),
+                  ...mapControls,
+                  if (filtered.isEmpty)
+                    const Text('Здесь пока нет мест по выбранным фильтрам.'),
+                  for (final partner in filtered)
+                    PartnerTile(
+                      partner: partner,
+                      onTap: () => _openPartner(partner, data),
+                    ),
+                ],
               )
-          else if (widget.catalog is! ApiCatalog)
-            PartnerMap(
-              partners: filtered,
-              camera: _camera,
-              onPartner: (partner) => _openPartner(partner, data),
-            ),
-        ],
-      ),
+            : Padding(
+                padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      'Карта партнёров',
+                      style: TextStyle(
+                        fontSize: 19,
+                        fontWeight: FontWeight.w700,
+                        color: ink,
+                      ),
+                    ),
+                    ...mapControls,
+                    if (filtered.isEmpty)
+                      Row(
+                        children: [
+                          const Expanded(
+                            child: Text(
+                              'Здесь пока нет мест по выбранным фильтрам.',
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () => setState(() => _showList = true),
+                            child: const Text('Перейти к списку'),
+                          ),
+                        ],
+                      ),
+                    const SizedBox(height: 4),
+                    Expanded(
+                      child: widget.catalog is ApiCatalog
+                          ? StreetMap(
+                              key: ValueKey('street-map-$cityId'),
+                              city: cityId,
+                              partners: filtered,
+                              initialViewport: _streetViewports[cityId],
+                              locateAutomatically:
+                                  _allowAutomaticLocation &&
+                                  !_streetViewports.containsKey(cityId),
+                              onAutomaticLocation: () =>
+                                  _allowAutomaticLocation = false,
+                              onViewport: (viewport) {
+                                _streetViewports[cityId] = viewport;
+                              },
+                              onPartner: (partner) =>
+                                  _openPartner(partner, data),
+                            )
+                          : PartnerMap(
+                              partners: filtered,
+                              camera: _camera,
+                              onPartner: (partner) =>
+                                  _openPartner(partner, data),
+                            ),
+                    ),
+                  ],
+                ),
+              ),
       ClubTab.qr => PageContent(
         children: [
           const SectionHeading('QR', 'Скидка у партнёра M Club.'),
@@ -728,8 +761,8 @@ class SectionHeading extends StatelessWidget {
   );
 }
 
-class PrivoraBrand extends StatelessWidget {
-  const PrivoraBrand({super.key});
+class ClubBrand extends StatelessWidget {
+  const ClubBrand({super.key});
 
   @override
   Widget build(BuildContext context) => Row(
@@ -743,15 +776,11 @@ class PrivoraBrand extends StatelessWidget {
           borderRadius: BorderRadius.circular(12),
         ),
         alignment: Alignment.center,
-        child: SvgPicture.asset(
-          'assets/privora-mark.svg',
-          width: 24,
-          height: 24,
-        ),
+        child: SvgPicture.asset('assets/brand-pin.svg', width: 24, height: 24),
       ),
       const SizedBox(width: 10),
       const Text(
-        'PRIVORA',
+        'M Club',
         style: TextStyle(color: ink, fontSize: 20, fontWeight: FontWeight.w700),
       ),
     ],
@@ -887,7 +916,7 @@ class MembershipCard extends StatelessWidget {
                   ],
                 ),
                 const Text(
-                  'Privora Club',
+                  'M Club',
                   style: TextStyle(
                     color: Colors.white,
                     fontSize: 27,

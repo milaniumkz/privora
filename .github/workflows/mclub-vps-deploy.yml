@@ -76,13 +76,13 @@ jobs:
           manifest = root / 'manifest.json'
           data = json.loads(manifest.read_text())
           data.update(id='/partner/', scope='/partner/', start_url='/partner/',
-                      name='Privora Партнёр', short_name='Privora Партнёр',
-                      description='Заказы, бронирование и каталог для партнёров Privora')
+                      name='M Club Партнёр', short_name='M Club Партнёр',
+                      description='Заказы, бронирование и каталог для партнёров M Club')
           manifest.write_text(json.dumps(data, ensure_ascii=False))
           html = root / 'index.html'
-          html.write_text(html.read_text().replace('<title>M Club</title>', '<title>Privora Партнёр</title>')
+          html.write_text(html.read_text().replace('<title>M Club</title>', '<title>M Club Партнёр</title>')
                           .replace('name="apple-mobile-web-app-title" content="M Club"',
-                                   'name="apple-mobile-web-app-title" content="Privora Партнёр"'))
+                                   'name="apple-mobile-web-app-title" content="M Club Партнёр"'))
           PYTHON
           mkdir -p build/web/partner
           cp -R "$RUNNER_TEMP/mclub-deploy/seller/." build/web/partner/

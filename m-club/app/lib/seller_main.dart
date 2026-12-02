@@ -29,7 +29,7 @@ class SellerApp extends StatefulWidget {
 class _SellerAppState extends State<SellerApp> {
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: 'Privora Партнёр',
+    title: 'M Club Партнёр',
     debugShowCheckedModeBanner: false,
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
     supportedLocales: const [Locale('ru'), Locale('kk')],
@@ -122,7 +122,7 @@ class _SellerLoginState extends State<SellerLogin> {
                 color: Color(0xff23775f),
               ),
               Text(
-                'Privora Партнёр',
+                'M Club Партнёр',
                 textAlign: TextAlign.center,
                 style: Theme.of(context).textTheme.headlineSmall,
               ),
@@ -286,7 +286,7 @@ class _SellerOfficeState extends State<SellerOffice> {
     if (widget.api.staffRole == 'cashier') {
       return Scaffold(
         appBar: AppBar(
-          title: const Text('Privora Партнёр'),
+          title: const Text('M Club Партнёр'),
           actions: [
             IconButton(
               onPressed: _logout,
@@ -303,7 +303,7 @@ class _SellerOfficeState extends State<SellerOffice> {
         .length;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Privora Партнёр'),
+        title: const Text('M Club Партнёр'),
         actions: [
           IconButton(
             onPressed: _logout,

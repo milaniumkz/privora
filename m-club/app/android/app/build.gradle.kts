@@ -30,7 +30,7 @@ android {
         applicationId = if (sellerBuild) "kz.milanium.m_club.partner" else "kz.milanium.m_club"
         manifestPlaceholders["mclubAdMobAppId"] = providers.environmentVariable("MCLUB_ADMOB_ANDROID_APP_ID")
             .orElse("ca-app-pub-3940256099942544~3347511713").get()
-        manifestPlaceholders["clubAppLabel"] = if (sellerBuild) "Privora Партнёр" else "M Club"
+        manifestPlaceholders["clubAppLabel"] = if (sellerBuild) "M Club Партнёр" else "M Club"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion

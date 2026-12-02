@@ -95,8 +95,8 @@ export async function notifyShopOwners() {
       AND a.active AND a.role='owner' AND a.email_verified_at IS NOT NULL`,[row.account_id,row.order_id]);
     if (recipient?.email) {
       await nodemailer.createTransport(smtp()).sendMail({
-        from:process.env.MCLUB_EMAIL_FROM,to:recipient.email,subject:'Новый заказ в Privora',
-        text:'У вашего филиала новый заказ или запрос бронирования. Откройте «Заказы» в приложении Privora Партнёр.',
+        from:process.env.MCLUB_EMAIL_FROM,to:recipient.email,subject:'Новый заказ в M Club',
+        text:'У вашего филиала новый заказ или запрос бронирования. Откройте «Заказы» в приложении M Club Партнёр.',
       });
     }
   }

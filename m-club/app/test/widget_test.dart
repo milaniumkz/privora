@@ -81,6 +81,13 @@ void main() {
     await tester.tap(find.byTooltip('Увеличить карту'));
     await tester.pumpAndSettle();
     final viewer = find.byKey(const ValueKey('partner-map'));
+    final mapBounds = tester.getRect(viewer);
+    final navigation = tester.getRect(
+      find.byKey(const ValueKey('club-tab-map')),
+    );
+    expect(mapBounds.height, greaterThan(500));
+    expect(navigation.top - mapBounds.bottom, inInclusiveRange(0, 12));
+    expect(find.byType(ListView), findsNothing);
     final camera = tester
         .widget<InteractiveViewer>(viewer)
         .transformationController!;

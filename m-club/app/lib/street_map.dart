@@ -128,11 +128,11 @@ class _StreetMapState extends State<StreetMap> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(24),
-          child: AspectRatio(
-            aspectRatio: 1,
+        Expanded(
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(24),
             child: Stack(
+              fit: StackFit.expand,
               children: [
                 FlutterMap(
                   key: const ValueKey('osm-map'),

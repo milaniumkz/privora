@@ -32,7 +32,7 @@ flutter build web --no-web-resources-cdn
 
 Клиентская карта использует OpenStreetMap. При первом открытии она может запросить геолокацию и приблизить карту к пользователю. Если доступ закрыт или позиция недоступна, карта показывает выбранный город. Кнопка с прицелом повторяет попытку, кнопка города возвращает карту к выбранному городу. На web геолокация требует HTTPS или loopback. Координаты пользователя используются в приложении для перемещения карты. Филиалы без сохранённых координат остаются в списке. Для показа метки заполните широту и долготу филиала в админке.
 
-## Privora Партнёр
+## M Club Партнёр
 
 Отдельный интерфейс владельца открывается на `/partner/`. Вход использует учётную запись владельца и существующее подтверждение по почте. Веб-версия устанавливается как отдельное веб-приложение. Владелец получает уведомления в открытом приложении и по email, если SMTP настроен и адрес подтверждён.
 
@@ -48,7 +48,7 @@ MCLUB_SELLER_BUILD=1 flutter build apk --target lib/seller_main.dart
 flutter build ios --config-only --no-codesign --target lib/seller_main.dart
 xcodebuild -workspace ios/Runner.xcworkspace -scheme Runner -configuration Release \
   -archivePath build/ios/archive/PrivoraPartner.xcarchive \
-  MCLUB_PRODUCT_SUFFIX=.partner 'MCLUB_DISPLAY_NAME=Privora Партнёр' \
+  MCLUB_PRODUCT_SUFFIX=.partner 'MCLUB_DISPLAY_NAME=M Club Партнёр' \
   FLUTTER_TARGET=lib/seller_main.dart archive
 ```
 

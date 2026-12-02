@@ -1,0 +1,48 @@
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: mclub
+      POSTGRES_DB: mclub
+      POSTGRES_PASSWORD: ${PGPASSWORD:?Set PGPASSWORD}
+    volumes:
+      - mclub_db:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD, pg_isready, -U, mclub, -d, mclub]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  migrate:
+    image: mclub-api:launch
+    env_file: .env
+    environment:
+      PGHOST: postgres
+      PGUSER: mclub
+      PGDATABASE: mclub
+    command: [node, src/setup.js, schema]
+    depends_on:
+      postgres:
+        condition: service_healthy
+  api:
+    image: mclub-api:launch
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    env_file: .env
+    environment:
+      PGHOST: postgres
+      PGUSER: mclub
+      PGDATABASE: mclub
+    ports:
+      - "127.0.0.1:${MCLUB_HTTP_PORT:-8180}:8180"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:8180/health').then(r=>{if(!r.ok)process.exitCode=1}).catch(()=>{process.exitCode=1})"]
+      interval: 10s
+      timeout: 4s
+      retries: 6
+volumes:
+  mclub_db:

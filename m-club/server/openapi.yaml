@@ -1,0 +1,2606 @@
+openapi: 3.1.0
+info:
+  title: M Club API
+  version: 0.1.0
+paths:
+  /health:
+    get:
+      summary: Готовность базы
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                    - ok
+                required:
+                - status
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v1/cities:
+    get:
+      summary: Города
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/City'
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v1/offers:
+    get:
+      summary: Опубликованные офферы
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Offer'
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: city
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: category
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - coffee
+          - beauty
+          - auto
+      - name: bbox
+        in: query
+        required: false
+        schema:
+          type: string
+          description: xmin,ymin,xmax,ymax в пределах [0,1]
+  /v1/offers/{id}:
+    get:
+      summary: Карточка оффера
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Offer'
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  /v1/auth/guest:
+    post:
+      summary: Создать гостевую сессию
+      responses:
+        '201':
+          description: Создано
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v1/auth/register:
+    post:
+      summary: Создать аккаунт клиента
+      responses:
+        '201':
+          description: Создано
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Credentials'
+      description: Регистрация по электронной почте доступна только в режиме разработки.
+  /v1/auth/login:
+    post:
+      summary: Войти
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '202':
+          description: Ожидается подтверждение по электронной почте
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - verificationRequired
+                - challengeId
+                properties:
+                  verificationRequired:
+                    type: boolean
+                    const: true
+                  challengeId:
+                    type: string
+                    format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Credentials'
+      description: В коммерческом режиме вход по электронной почте доступен персоналу.
+  /v1/auth/logout:
+    post:
+      summary: Завершить сессию
+      responses:
+        '204':
+          description: Выполнено
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: guest, client, owner, cashier, admin.'
+  /v1/me:
+    get:
+      summary: Текущий аккаунт
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                  role:
+                    type: string
+                required:
+                - id
+                - role
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: guest, client, owner, cashier, admin.'
+    delete:
+      summary: Удалить и обезличить аккаунт клиента
+      responses:
+        '204':
+          description: Успешно
+      security:
+      - bearer: []
+      description: 'Роли: client'
+  /v1/me/favorites:
+    get:
+      summary: Избранное
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Offer'
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: guest, client, owner, cashier, admin.'
+  /v1/me/favorites/{id}:
+    put:
+      summary: Сохранить оффер
+      responses:
+        '204':
+          description: Выполнено
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: guest, client, owner, cashier, admin.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+    delete:
+      summary: Убрать оффер
+      responses:
+        '204':
+          description: Выполнено
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: guest, client, owner, cashier, admin.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  /v1/me/entitlement:
+    get:
+      summary: Право на скидку
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  active:
+                    type: boolean
+                  expiresAt:
+                    type:
+                    - string
+                    - 'null'
+                    format: date-time
+                required:
+                - active
+                - expiresAt
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: guest, client, owner, cashier, admin.'
+  /v1/me/redemptions:
+    get:
+      summary: История клиента
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: client.'
+  /v1/support:
+    post:
+      summary: Создать обращение
+      responses:
+        '201':
+          description: Создано
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                required:
+                - id
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: guest, client, owner, cashier, admin.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                message:
+                  type: string
+              required:
+              - message
+  /v1/admin/partners:
+    get:
+      summary: Партнёры
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: admin.'
+    post:
+      summary: Создать партнёра
+      responses:
+        '201':
+          description: Создано
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                required:
+                - id
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: admin.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                id:
+                  type: string
+                name:
+                  type: string
+              required:
+              - id
+              - name
+  /v1/admin/partners/{id}:
+    patch:
+      summary: Изменить доступность партнёра
+      responses:
+        '204':
+          description: Выполнено
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: admin.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                active:
+                  type: boolean
+                reason:
+                  type: string
+              required:
+              - active
+              - reason
+  /v1/admin/branches:
+    post:
+      summary: Создать филиал
+      responses:
+        '201':
+          description: Создано
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                required:
+                - id
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: admin.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                id:
+                  type: string
+                organizationId:
+                  type: string
+                cityId:
+                  type: string
+                name:
+                  type: string
+                address:
+                  type: string
+                hours:
+                  type: string
+                phone:
+                  type: string
+                x:
+                  type: number
+                  minimum: 0
+                  maximum: 1
+                y:
+                  type: number
+                  minimum: 0
+                  maximum: 1
+                latitude:
+                  type:
+                  - number
+                  - 'null'
+                  minimum: -85.0511
+                  maximum: 85.0511
+                longitude:
+                  type:
+                  - number
+                  - 'null'
+                  minimum: -180
+                  maximum: 180
+              required:
+              - id
+              - organizationId
+              - cityId
+              - name
+              - address
+              - hours
+              - phone
+              - x
+              - y
+  /v1/admin/branches/{id}:
+    patch:
+      summary: Изменить доступность филиала
+      responses:
+        '204':
+          description: Выполнено
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: admin.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                active:
+                  type: boolean
+                reason:
+                  type: string
+              required:
+              - active
+              - reason
+  /v1/partner/branches:
+    get:
+      summary: Доступные филиалы
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: owner, cashier, admin.'
+  /v1/partner/branches/{branch}/staff:
+    get:
+      summary: Сотрудники филиала
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: owner, admin.'
+      parameters:
+      - name: branch
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      summary: Добавить сотрудника филиала
+      responses:
+        '201':
+          description: Создано
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                required:
+                - id
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: owner, admin.'
+      parameters:
+      - name: branch
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+              - $ref: '#/components/schemas/Credentials'
+              - type: object
+                properties:
+                  role:
+                    type: string
+                    enum:
+                    - owner
+                    - cashier
+                  reason:
+                    type: string
+                required:
+                - role
+                - reason
+  /v1/partner/branches/{branch}/staff/{id}:
+    delete:
+      summary: Отозвать доступ к филиалу
+      responses:
+        '204':
+          description: Выполнено
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: owner, admin.'
+      parameters:
+      - name: branch
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+              required:
+              - reason
+  /v1/partner/branches/{branch}/offers:
+    get:
+      summary: Версии офферов филиала
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: owner, cashier, admin.'
+      parameters:
+      - name: branch
+        in: path
+        required: true
+        schema:
+          type: string
+  /v1/partner/branches/{branch}/offers/{offer}/versions:
+    post:
+      summary: Создать черновик версии оффера
+      responses:
+        '201':
+          description: Создано
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                  status:
+                    type: string
+                required:
+                - id
+                - status
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: owner, admin.'
+      parameters:
+      - name: branch
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: offer
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                category:
+                  type: string
+                  enum:
+                  - coffee
+                  - beauty
+                  - auto
+                description:
+                  type: string
+                terms:
+                  type: string
+                restrictions:
+                  type: string
+                image:
+                  type: string
+                  enum:
+                  - coffee.jpg
+                  - spa.jpg
+                  - auto.jpg
+                percent:
+                  type: integer
+                minimum:
+                  type: integer
+                maximumDiscount:
+                  type: integer
+                startsAt:
+                  type:
+                  - string
+                  - 'null'
+                  format: date-time
+                endsAt:
+                  type:
+                  - string
+                  - 'null'
+                  format: date-time
+                totalLimit:
+                  type:
+                  - integer
+                  - 'null'
+                  minimum: 1
+                clientLimit:
+                  type:
+                  - integer
+                  - 'null'
+                  minimum: 1
+              required:
+              - category
+              - description
+              - terms
+              - restrictions
+              - image
+              - percent
+              - minimum
+  /v1/partner/offer-versions/{id}/submit:
+    post:
+      summary: Отправить версию на модерацию
+      responses:
+        '204':
+          description: Выполнено
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: owner, admin.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  /v1/admin/offer-versions:
+    get:
+      summary: Версии на модерации
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: admin.'
+  /v1/admin/offer-versions/{id}/moderate:
+    post:
+      summary: Модерация версии
+      responses:
+        '204':
+          description: Выполнено
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: admin.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                  enum:
+                  - published
+                  - draft
+                  - paused
+                reason:
+                  type: string
+              required:
+              - status
+              - reason
+  /v1/partner/branches/{branch}/reports:
+    get:
+      summary: Агрегат операций по филиалу
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Report'
+            text/csv:
+              schema:
+                type: string
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: owner, admin.'
+      parameters:
+      - name: branch
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: from
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: to
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+      - name: format
+        in: query
+        required: false
+        schema:
+          type: string
+          enum:
+          - csv
+  /v1/partner/branches/{branch}/campaigns:
+    post:
+      summary: Подать заявку на продвижение
+      responses:
+        '201':
+          description: Создано
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                  status:
+                    type: string
+                required:
+                - id
+                - status
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: owner, admin.'
+      parameters:
+      - name: branch
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+              required:
+              - title
+    get:
+      summary: Заявки филиала
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: owner, admin.'
+      parameters:
+      - name: branch
+        in: path
+        required: true
+        schema:
+          type: string
+  /v1/admin/campaigns:
+    get:
+      summary: Все заявки на продвижение
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: admin.'
+  /v1/admin/campaigns/{id}:
+    patch:
+      summary: Изменить статус заявки
+      responses:
+        '204':
+          description: Выполнено
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: admin.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status:
+                  type: string
+                  enum:
+                  - approved
+                  - rejected
+                  - active
+                  - closed
+                  - paused
+                reason:
+                  type: string
+              required:
+              - status
+              - reason
+  /v1/admin/support:
+    get:
+      summary: Обращения
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: admin.'
+  /v1/admin/support/{id}/close:
+    patch:
+      summary: Закрыть обращение
+      responses:
+        '204':
+          description: Выполнено
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: admin.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  /v1/admin/audit:
+    get:
+      summary: Журнал действий
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: admin.'
+  /v1/admin/demo-entitlements/{id}:
+    put:
+      summary: Выдать тестовое право
+      responses:
+        '204':
+          description: Выполнено
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: admin.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                days:
+                  type: integer
+                reason:
+                  type: string
+              required:
+              - days
+              - reason
+  /v1/partner/branches/{branch}/demo-challenges:
+    post:
+      summary: Создать тестовый чек и текстовый код
+      responses:
+        '201':
+          description: Создано
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Receipt'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                    expiresAt:
+                      type: string
+                      format: date-time
+                  required:
+                  - code
+                  - expiresAt
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: cashier.'
+      parameters:
+      - name: branch
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                offerId:
+                  type: string
+                receipt:
+                  type: string
+                amount:
+                  type: integer
+              required:
+              - offerId
+              - receipt
+              - amount
+    get:
+      summary: Тестовые операции кассира
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Receipt'
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: cashier.'
+      parameters:
+      - name: branch
+        in: path
+        required: true
+        schema:
+          type: string
+  /v1/redemptions/demo/preview:
+    post:
+      summary: Проверить тестовую скидку
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: client.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                code:
+                  type: string
+              required:
+              - code
+  /v1/redemptions/demo/reserve:
+    post:
+      summary: Зарезервировать тестовый чек
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: client.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                code:
+                  type: string
+              required:
+              - code
+  /v1/partner/demo-challenges/{id}/confirm:
+    post:
+      summary: Подтвердить тестовый чек
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: cashier.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  /v1/partner/demo-challenges/{id}/cancel:
+    post:
+      summary: Отменить тестовый чек
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: cashier.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  /v1/partner/demo-challenges/{id}/reverse:
+    post:
+      summary: Выполнить сторно тестового чека
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: owner, admin.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+              required:
+              - reason
+  /v1/auth/email/verify:
+    post:
+      summary: Подтвердить код из письма в коммерческом режиме
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - challengeId
+              - code
+              properties:
+                challengeId:
+                  type: string
+                  format: uuid
+                code:
+                  type: string
+                  pattern: ^[0-9]{8}$
+      responses:
+        '200':
+          description: Сессия подтверждена
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '401':
+          description: Код неверен или просрочен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+  /v1/capabilities:
+    get:
+      summary: Доступные режимы кассы
+      responses:
+        '200':
+          description: Возможности сервера
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                - commercialQr
+                - demoRedemptions
+                - checkoutEnabled
+                properties:
+                  commercialQr:
+                    type: boolean
+                  demoRedemptions:
+                    type: boolean
+                  checkoutEnabled:
+                    type: boolean
+  /v1/partner/branches/{branch}/qr-challenges:
+    post:
+      summary: Выпустить QR и код коммерческого чека
+      responses:
+        '201':
+          description: Создано
+          content:
+            application/json:
+              schema:
+                allOf:
+                - $ref: '#/components/schemas/Receipt'
+                - type: object
+                  properties:
+                    code:
+                      type: string
+                    expiresAt:
+                      type: string
+                      format: date-time
+                    qrImage:
+                      type: string
+                      description: PNG QR как data URL
+                  required:
+                  - code
+                  - expiresAt
+                  - qrImage
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: cashier.'
+      parameters:
+      - name: branch
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                offerId:
+                  type: string
+                receipt:
+                  type: string
+                amount:
+                  type: integer
+              required:
+              - offerId
+              - receipt
+              - amount
+    get:
+      summary: Коммерческие операции кассира
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Receipt'
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: cashier.'
+      parameters:
+      - name: branch
+        in: path
+        required: true
+        schema:
+          type: string
+  /v1/redemptions/preview:
+    post:
+      summary: Проверить коммерческую скидку
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: client.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                code:
+                  type: string
+              required:
+              - code
+  /v1/redemptions/reserve:
+    post:
+      summary: Зарезервировать коммерческий чек
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: client.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                code:
+                  type: string
+              required:
+              - code
+  /v1/partner/qr-challenges/{id}/confirm:
+    post:
+      summary: Подтвердить коммерческий чек
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: cashier.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  /v1/partner/qr-challenges/{id}/cancel:
+    post:
+      summary: Отменить коммерческий чек
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: cashier.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  /v1/partner/qr-challenges/{id}/reverse:
+    post:
+      summary: Выполнить сторно тестового чека
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Receipt'
+        default:
+          description: Ошибка API
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      security:
+      - bearer: []
+      description: 'Роли: owner, admin.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+              required:
+              - reason
+  /v1/app-config:
+    get:
+      summary: Публичные настройки приложения
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  revision:
+                    type: integer
+                  homeTitle:
+                    type: string
+                  homeSubtitle:
+                    type: string
+                  announcement:
+                    type: string
+                  defaultCityId:
+                    type:
+                    - string
+                    - 'null'
+                  featuredOfferId:
+                    type:
+                    - string
+                    - 'null'
+                  showMembershipCard:
+                    type: boolean
+                  checkoutEnabled:
+                    type: boolean
+                required:
+                - revision
+                - homeTitle
+                - homeSubtitle
+                - announcement
+                - defaultCityId
+                - featuredOfferId
+                - showMembershipCard
+                - checkoutEnabled
+  /v1/admin/app-config:
+    patch:
+      summary: Изменить настройки приложения
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  revision:
+                    type: integer
+                  homeTitle:
+                    type: string
+                  homeSubtitle:
+                    type: string
+                  announcement:
+                    type: string
+                  defaultCityId:
+                    type:
+                    - string
+                    - 'null'
+                  featuredOfferId:
+                    type:
+                    - string
+                    - 'null'
+                  showMembershipCard:
+                    type: boolean
+                  checkoutEnabled:
+                    type: boolean
+                required:
+                - revision
+                - homeTitle
+                - homeSubtitle
+                - announcement
+                - defaultCityId
+                - featuredOfferId
+                - showMembershipCard
+                - checkoutEnabled
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                revision:
+                  type: integer
+                reason:
+                  type: string
+                patch:
+                  type: object
+              required:
+              - revision
+              - reason
+              - patch
+      security:
+      - bearer: []
+      description: Только администратор.
+  /v1/admin/app-config/history:
+    get:
+      summary: Последние версии настроек
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    revision:
+                      type: integer
+                    changedAt:
+                      type: string
+                  required:
+                  - revision
+                  - changedAt
+      security:
+      - bearer: []
+      description: Только администратор.
+  /v1/admin/app-config/restore:
+    post:
+      summary: Восстановить предыдущие настройки
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  revision:
+                    type: integer
+                  homeTitle:
+                    type: string
+                  homeSubtitle:
+                    type: string
+                  announcement:
+                    type: string
+                  defaultCityId:
+                    type:
+                    - string
+                    - 'null'
+                  featuredOfferId:
+                    type:
+                    - string
+                    - 'null'
+                  showMembershipCard:
+                    type: boolean
+                  checkoutEnabled:
+                    type: boolean
+                required:
+                - revision
+                - homeTitle
+                - homeSubtitle
+                - announcement
+                - defaultCityId
+                - featuredOfferId
+                - showMembershipCard
+                - checkoutEnabled
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                revision:
+                  type: integer
+                target:
+                  type: integer
+                reason:
+                  type: string
+              required:
+              - revision
+              - target
+              - reason
+      security:
+      - bearer: []
+      description: Только администратор.
+  /v1/admin/whatsapp:
+    get:
+      summary: Статус WhatsApp Business без токена
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                type: object
+      security:
+      - bearer: []
+      description: Только администратор.
+    put:
+      summary: Подключить WhatsApp Business
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                type: object
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                phoneNumberId:
+                  type: string
+                templateName:
+                  type: string
+                language:
+                  type: string
+                accessToken:
+                  type: string
+                  writeOnly: true
+                reason:
+                  type: string
+              required:
+              - phoneNumberId
+              - templateName
+              - language
+              - accessToken
+              - reason
+      security:
+      - bearer: []
+      description: Только администратор.
+    delete:
+      summary: Отключить WhatsApp Business
+      responses:
+        '204':
+          description: Успешно
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+              required:
+              - reason
+      security:
+      - bearer: []
+      description: Только администратор.
+  /v1/auth/whatsapp/status:
+    get:
+      summary: Доступность клиентского входа
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  available:
+                    type: boolean
+                required:
+                - available
+  /v1/auth/whatsapp/start:
+    post:
+      summary: Выслать код в WhatsApp
+      responses:
+        '202':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  challengeId:
+                    type: string
+                    format: uuid
+                required:
+                - challengeId
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                phone:
+                  type: string
+                  pattern: ^\+[1-9][0-9]{7,14}$
+              required:
+              - phone
+  /v1/auth/whatsapp/verify:
+    post:
+      summary: Подтвердить код WhatsApp
+      responses:
+        '200':
+          description: Успешно
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                challengeId:
+                  type: string
+                  format: uuid
+                code:
+                  type: string
+                  pattern: ^[0-9]{8}$
+              required:
+              - challengeId
+              - code
+  /v1/admin/cities/{id}:
+    put:
+      summary: Создать или переименовать город
+      security:
+      - bearer: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                reason:
+                  type: string
+              required:
+              - name
+              - reason
+      responses:
+        '200':
+          description: Сохранено
+  /v1/admin/branches/{id}/details:
+    patch:
+      summary: Изменить данные филиала
+      security:
+      - bearer: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                cityId:
+                  type: string
+                name:
+                  type: string
+                address:
+                  type: string
+                hours:
+                  type: string
+                phone:
+                  type: string
+                x:
+                  type: number
+                y:
+                  type: number
+                reason:
+                  type: string
+                latitude:
+                  type:
+                  - number
+                  - 'null'
+                  minimum: -85.0511
+                  maximum: 85.0511
+                longitude:
+                  type:
+                  - number
+                  - 'null'
+                  minimum: -180
+                  maximum: 180
+              required:
+              - cityId
+              - name
+              - address
+              - hours
+              - phone
+              - x
+              - y
+              - reason
+      responses:
+        '200':
+          description: Сохранено
+  /v1/admin/kaspi:
+    get:
+      summary: Статус кассы Kaspi
+      responses:
+        '200':
+          description: Успешно
+      security:
+      - bearer: []
+      description: 'Роль: admin'
+  /v1/admin/kaspi/start:
+    post:
+      summary: Запросить SMS кассира
+      responses:
+        '200':
+          description: Успешно
+      security:
+      - bearer: []
+      description: 'Роль: admin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                phone:
+                  type: string
+              required:
+              - phone
+  /v1/admin/kaspi/verify:
+    post:
+      summary: Подтвердить SMS кассира
+      responses:
+        '200':
+          description: Успешно
+      security:
+      - bearer: []
+      description: 'Роль: admin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                code:
+                  type: string
+              required:
+              - code
+  /v1/admin/kaspi/organization:
+    put:
+      summary: Выбрать доступную организацию
+      responses:
+        '200':
+          description: Успешно
+      security:
+      - bearer: []
+      description: 'Роль: admin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                id:
+                  type: string
+              required:
+              - id
+  /v1/admin/kaspi/check:
+    post:
+      summary: Проверить банковскую сессию
+      responses:
+        '200':
+          description: Успешно
+      security:
+      - bearer: []
+      description: 'Роль: admin'
+  /v1/admin/subscription/plans:
+    get:
+      summary: Все тарифы
+      responses:
+        '200':
+          description: Успешно
+      security:
+      - bearer: []
+      description: 'Роль: admin'
+  /v1/admin/subscription/plans/{months}:
+    put:
+      summary: Сохранить тариф
+      responses:
+        '200':
+          description: Успешно
+      security:
+      - bearer: []
+      description: 'Роль: admin'
+      parameters:
+      - name: months
+        in: path
+        required: true
+        schema:
+          type: integer
+          enum:
+          - 1
+          - 6
+          - 12
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                amount:
+                  type: integer
+                active:
+                  type: boolean
+                reason:
+                  type: string
+              required:
+              - amount
+              - active
+              - reason
+  /v1/admin/subscription/payments:
+    get:
+      summary: Последние платежи Kaspi
+      responses:
+        '200':
+          description: Успешно
+      security:
+      - bearer: []
+      description: 'Роль: admin'
+  /v1/subscription/plans:
+    get:
+      summary: Доступные тарифы и состояние Kaspi
+      responses:
+        '200':
+          description: Успешно
+  /v1/me/subscription/payment:
+    get:
+      summary: Статус последнего платежа клиента
+      responses:
+        '200':
+          description: Успешно
+      security:
+      - bearer: []
+      description: 'Роль: client'
+    post:
+      summary: Создать или вернуть открытый платёж Kaspi
+      responses:
+        '200':
+          description: Успешно
+      security:
+      - bearer: []
+      description: 'Роль: client'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                months:
+                  type: integer
+              required:
+              - months
+  /v1/admin/ad-campaigns:
+    post:
+      summary: Создать рекламную кампанию
+      responses:
+        '201':
+          description: Успешно
+      security:
+      - bearer: []
+      description: 'Роли: admin'
+  /v1/admin/ad-campaigns/{id}/placement:
+    patch:
+      summary: Настроить коммерческое размещение
+      responses:
+        '200':
+          description: Успешно
+      security:
+      - bearer: []
+      description: 'Роли: admin'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  /v1/admin/ad-campaigns/{id}/banner:
+    put:
+      summary: Загрузить изображение баннера
+      responses:
+        '204':
+          description: Успешно
+      security:
+      - bearer: []
+      description: 'Роли: admin'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          image/png:
+            schema:
+              type: string
+              format: binary
+          image/jpeg:
+            schema:
+              type: string
+              format: binary
+          image/webp:
+            schema:
+              type: string
+              format: binary
+  /v1/ads:
+    get:
+      summary: Баннеры города
+      responses:
+        '200':
+          description: Успешно
+      parameters:
+      - name: city
+        in: query
+        required: true
+        schema:
+          type: string
+  /v1/ads/{id}/image:
+    get:
+      summary: Изображение активного баннера
+      responses:
+        '200':
+          description: Успешно
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: city
+        in: query
+        required: true
+        schema:
+          type: string
+  /v1/ads/{id}/events:
+    post:
+      summary: Зафиксировать показ или клик
+      responses:
+        '204':
+          description: Успешно
+      security:
+      - bearer: []
+      description: 'Роли: client, guest'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  /v1/ad-campaigns/{id}/report:
+    get:
+      summary: Рекламный отчёт JSON или CSV
+      responses:
+        '200':
+          description: Успешно
+      security:
+      - bearer: []
+      description: 'Роли: owner, admin'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: start
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: end
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: format
+        in: query
+        required: false
+        schema:
+          type: string
+  /v1/partner/campaigns/{id}/payment:
+    post:
+      summary: Создать или вернуть оплату размещения
+      responses:
+        '200':
+          description: Успешно
+      security:
+      - bearer: []
+      description: 'Роли: owner, admin'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+  schemas:
+    City:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+      required:
+      - id
+      - name
+    Offer:
+      type: object
+      properties:
+        id:
+          type: string
+        branchId:
+          type: string
+        cityId:
+          type: string
+        name:
+          type: string
+        category:
+          type: string
+          enum:
+          - coffee
+          - beauty
+          - auto
+        description:
+          type: string
+        terms:
+          type: string
+        restrictions:
+          type: string
+        image:
+          type: string
+        percent:
+          type: integer
+        minimum:
+          type: integer
+        maximumDiscount:
+          type:
+          - integer
+          - 'null'
+        address:
+          type: string
+        hours:
+          type: string
+        phone:
+          type: string
+        x:
+          type: number
+          minimum: 0
+          maximum: 1
+        y:
+          type: number
+          minimum: 0
+          maximum: 1
+        startsAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        endsAt:
+          type:
+          - string
+          - 'null'
+          format: date-time
+        latitude:
+          type:
+          - number
+          - 'null'
+          minimum: -85.0511
+          maximum: 85.0511
+        longitude:
+          type:
+          - number
+          - 'null'
+          minimum: -180
+          maximum: 180
+      required:
+      - id
+      - branchId
+      - cityId
+      - name
+      - category
+      - description
+      - terms
+      - restrictions
+      - image
+      - percent
+      - minimum
+      - maximumDiscount
+      - address
+      - hours
+      - phone
+      - x
+      - y
+      - startsAt
+      - endsAt
+      - latitude
+      - longitude
+    Credentials:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 12
+          maxLength: 128
+      required:
+      - email
+      - password
+    Session:
+      type: object
+      properties:
+        token:
+          type: string
+        role:
+          type: string
+          enum:
+          - guest
+          - client
+          - owner
+          - cashier
+          - admin
+      required:
+      - token
+      - role
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+      required:
+      - error
+    Receipt:
+      type: object
+      properties:
+        id:
+          type: string
+        status:
+          type: string
+          enum:
+          - issued
+          - reserved
+          - confirmed
+          - cancelled
+          - expired
+          - reversed
+        amount:
+          type: integer
+        discount:
+          type: integer
+        total:
+          type: integer
+      required:
+      - id
+      - status
+      - amount
+      - discount
+      - total
+    Report:
+      type: object
+      properties:
+        confirmed:
+          type: integer
+        reversed:
+          type: integer
+        savings:
+          type: string
+          pattern: ^[0-9]+$
+      required:
+      - confirmed
+      - reversed
+      - savings

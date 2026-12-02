@@ -1,0 +1,142 @@
+name: M Club deploy to VPS
+
+on:
+  push:
+    branches: ['m-club/social-feed']
+    paths: ['.github/workflows/mclub-vps-deploy.yml', 'm-club/app/**', 'm-club/server/**', 'm-club/deploy/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mclub-vps
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - id: credentials
+        name: Check dedicated deployment password
+        env:
+          SSHPASS: ${{ secrets.MCLUB_VPS_SSH_PASSWORD }}
+        shell: bash
+        run: |
+          if [[ -z "$SSHPASS" ]]; then
+            echo "::notice::Add the MCLUB_VPS_SSH_PASSWORD repository secret to start deployment"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Verify server identity and access
+        if: steps.credentials.outputs.ready == 'true'
+        env:
+          SSHPASS: ${{ secrets.MCLUB_VPS_SSH_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v sshpass >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y sshpass
+          fi
+          umask 077
+          install -d -m 700 "$RUNNER_TEMP/mclub-deploy"
+          # Pinned public host key from the previous MTaxi deployment archive.
+          printf '%s\n' '89.126.192.185 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDY8hkshZ0Nhs9jOJzO1aYdJqf2UjZHqpvlnAKDV552G' > "$RUNNER_TEMP/mclub-deploy/known_hosts"
+          sshpass -e ssh -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/mclub-deploy/known_hosts" \
+            -o PreferredAuthentications=password,keyboard-interactive -o NumberOfPasswordPrompts=1 -o ConnectTimeout=10 \
+            root@89.126.192.185 'docker compose version && test ! -L /opt/mclub && test ! -L /opt/mclub/releases'
+
+      - uses: actions/checkout@v5
+        if: steps.credentials.outputs.ready == 'true'
+
+      - uses: subosito/flutter-action@v2
+        if: steps.credentials.outputs.ready == 'true'
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+
+      - name: Build and package M Club
+        if: steps.credentials.outputs.ready == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd m-club/app
+          flutter pub get --enforce-lockfile
+          flutter build web --no-web-resources-cdn --dart-define=MCLUB_SAME_ORIGIN=true
+          flutter build web --no-web-resources-cdn --target lib/seller_main.dart --base-href /partner/ --output "$RUNNER_TEMP/mclub-deploy/seller"
+          python3 - "$RUNNER_TEMP/mclub-deploy/seller" <<'PYTHON'
+          import json
+          import sys
+          from pathlib import Path
+          root = Path(sys.argv[1])
+          manifest = root / 'manifest.json'
+          data = json.loads(manifest.read_text())
+          data.update(id='/partner/', scope='/partner/', start_url='/partner/',
+                      name='M Club Партнёр', short_name='M Club Партнёр',
+                      description='Заказы, бронирование и каталог для партнёров M Club')
+          manifest.write_text(json.dumps(data, ensure_ascii=False))
+          html = root / 'index.html'
+          html.write_text(html.read_text().replace('<title>M Club</title>', '<title>M Club Партнёр</title>')
+                          .replace('name="apple-mobile-web-app-title" content="M Club"',
+                                   'name="apple-mobile-web-app-title" content="M Club Партнёр"'))
+          PYTHON
+          mkdir -p build/web/partner
+          cp -R "$RUNNER_TEMP/mclub-deploy/seller/." build/web/partner/
+          ../deploy/package.sh build/web "$RUNNER_TEMP/mclub-deploy/mclub.tar.gz"
+
+      - name: Publish M Club and verify separate HTTPS hosts
+        if: steps.credentials.outputs.ready == 'true'
+        env:
+          SSHPASS: ${{ secrets.MCLUB_VPS_SSH_PASSWORD }}
+          PRODUCTION_ENV: ${{ secrets.MCLUB_PRODUCTION_ENV }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          staging="$RUNNER_TEMP/mclub-deploy"
+          remote=root@89.126.192.185
+          release="/opt/mclub/releases/$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          options=(-o PreferredAuthentications=password,keyboard-interactive -o NumberOfPasswordPrompts=1
+            -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$staging/known_hosts"
+            -o ConnectTimeout=10)
+          sshpass -e ssh "${options[@]}" "$remote" bash -s -- "$release" <<'REMOTE'
+          set -euo pipefail
+          path="$1"
+          test ! -L /opt/mclub
+          test ! -L /opt/mclub/releases
+          install -d -m 700 /opt/mclub /opt/mclub/releases
+          mkdir -m 700 -- "$path"
+          REMOTE
+          sshpass -e scp "${options[@]}" "$staging/mclub.tar.gz" m-club/deploy/publish-vps.sh "$remote:$release/"
+          if [[ -n "$PRODUCTION_ENV" ]]; then
+            umask 077
+            printf '%s\n' "$PRODUCTION_ENV" > "$staging/production.env"
+            sshpass -e scp "${options[@]}" "$staging/production.env" "$remote:$release/"
+          fi
+          sshpass -e ssh "${options[@]}" "$remote" bash "$release/publish-vps.sh" "$release"
+          curl --retry 4 --retry-all-errors --retry-delay 2 --max-time 10 --fail --silent --show-error https://mclub.89.126.192.185.sslip.io/health | grep -Fx '{"status":"ok"}'
+          curl --retry 4 --retry-all-errors --retry-delay 2 --max-time 10 --fail --silent --show-error 'https://mclub.89.126.192.185.sslip.io/v1/offers?city=almaty' |
+            python3 -c 'import json,sys; offers=json.load(sys.stdin); assert isinstance(offers,list); assert all("latitude" in offer and "longitude" in offer for offer in offers)'
+          curl --retry 4 --retry-all-errors --retry-delay 2 --max-time 10 --fail --silent --show-error 'https://mclub.89.126.192.185.sslip.io/v1/ad-slots?city=almaty&surface=hero' |
+            python3 -c 'import json,sys; assert json.load(sys.stdin)==[]'
+          curl --retry 4 --retry-all-errors --retry-delay 2 --max-time 10 --fail --silent --show-error 'https://mclub.89.126.192.185.sslip.io/v1/brands/forma' |
+            python3 -c 'import json,sys; assert json.load(sys.stdin)["id"]=="forma"'
+          expected_bundle="$(sha256sum m-club/app/build/web/main.dart.js | cut -d ' ' -f 1)"
+          public_bundle="$(curl --retry 4 --retry-all-errors --retry-delay 2 --max-time 25 --fail --silent --show-error https://mclub.89.126.192.185.sslip.io/main.dart.js | sha256sum | cut -d ' ' -f 1)"
+          [[ "$public_bundle" == "$expected_bundle" ]]
+          expected_seller="$(sha256sum m-club/app/build/web/partner/main.dart.js | cut -d ' ' -f 1)"
+          public_seller="$(curl --retry 4 --retry-all-errors --retry-delay 2 --max-time 25 --fail --silent --show-error https://mclub.89.126.192.185.sslip.io/partner/main.dart.js | sha256sum | cut -d ' ' -f 1)"
+          [[ "$public_seller" == "$expected_seller" ]]
+          curl --retry 4 --retry-all-errors --retry-delay 2 --max-time 10 --fail --silent --show-error https://mclub-admin.89.126.192.185.sslip.io/console/ -o /dev/null
+
+      - name: Remove temporary deployment credentials
+        if: always()
+        shell: bash
+        run: |
+          cleanup="$RUNNER_TEMP/mclub-deploy"
+          if [[ -d "$cleanup" ]]; then
+            rm -f -- "$cleanup/known_hosts" "$cleanup/production.env" "$cleanup/mclub.tar.gz"
+          fi
